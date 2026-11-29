@@ -26,7 +26,13 @@ if isIOSBuild {
         name: "ISyWebKit",
         dependencies: ["ISyWebKitCore"],
         path: "App",
-        swiftSettings: [.swiftLanguageMode(.v5)]
+        swiftSettings: [.swiftLanguageMode(.v5)],
+        // ip2pwa: el sondeo no se referencia desde la app, y dead-strip lo
+        // elimina. `-u` lo fuerza a sobrevivir para que el binario que se
+        // envía contenga una función verificable.
+        linkerSettings: [
+            .unsafeFlags(["-Xlinker", "-u", "-Xlinker", "_ip2pwa_probe"])
+        ]
     ))
 } else {
     targets.append(.testTarget(
