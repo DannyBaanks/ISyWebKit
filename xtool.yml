@@ -1,0 +1,5 @@
+version: 1
+bundleID: dev.isyco.isywebkit
+product: ISyWebKit
+displayName: ISyWebKit
+infoPath: Info.plist

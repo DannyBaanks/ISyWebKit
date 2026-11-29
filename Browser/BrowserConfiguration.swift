@@ -6,7 +6,7 @@ import Foundation
 /// pedir una u otra; **cuál funciona mejor en WKWebView es una pregunta empírica** que la
 /// matriz de paridad (Fase B) debe responder. V0 arranca en escritorio porque la interfaz
 /// de escritorio es la que el proyecto quiere observar, y permite cambiar.
-public enum ContentMode: String, Codable, CaseIterable, Sendable {
+public enum SiteContentMode: String, Codable, CaseIterable, Sendable {
     case mobile
     case desktop
 
@@ -24,7 +24,7 @@ public enum ContentMode: String, Codable, CaseIterable, Sendable {
 public struct BrowserConfiguration: Equatable, Sendable, Codable {
     public static let providerHome = URL(string: "https://music.youtube.com")!
 
-    public var contentMode: ContentMode
+    public var contentMode: SiteContentMode
     /// Identificador persistente del almacén de cookies/sitio (WebsiteDataStore).
     public var dataStoreIdentifier: String
     /// Si `true`, el contenedor persiste cookies y almacenamiento del sitio entre sesiones.
@@ -39,7 +39,7 @@ public struct BrowserConfiguration: Equatable, Sendable, Codable {
     public var developerExtrasEnabled: Bool
 
     public init(
-        contentMode: ContentMode = .desktop,
+        contentMode: SiteContentMode = .desktop,
         dataStoreIdentifier: String = "dev.isyco.isywebkit.default",
         persistsSession: Bool = true,
         allowsInlineMediaPlayback: Bool = true,

@@ -1,0 +1,27 @@
+{
+  "capabilities" : {
+    "metadata" : true,
+    "next" : false,
+    "pause" : false,
+    "play" : false,
+    "previous" : false,
+    "search" : true,
+    "seek" : false
+  },
+  "playback" : {
+    "owner" : "external_provider",
+    "position_ms" : 42500,
+    "state" : "playing"
+  },
+  "provider" : "youtube_music",
+  "schema" : "music-provider.v1",
+  "track" : {
+    "album" : "Whenever You Need Somebody",
+    "artwork_url" : "https://lh3.googleusercontent.com/abc=w120-h120-l90-rj",
+    "canonical_url" : "https://music.youtube.com/watch?v=dQw4w9WgXcQ",
+    "duration_ms" : 213000,
+    "id" : "dQw4w9WgXcQ",
+    "title" : "Never Gonna Give You Up",
+    "artist" : "Rick Astley"
+  }
+}

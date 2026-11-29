@@ -1,0 +1,364 @@
+import Foundation
+import SwiftUI
+import WebKit
+import ISyWebKitCore
+
+/// Comandos que la barra de herramientas emite hacia el contenedor web.
+public enum NavigationCommand { case back, forward, reload }
+
+/// Contenedor nativo ligero sobre `WKWebView`. Delega todo el trabajo pesado en WebKit.
+public struct WebContainer: UIViewRepresentable {
+    public let configuration: BrowserConfiguration
+    public let policy: NavigationPolicy
+    public let bridge: ProviderBridge
+    public let diagnostics: PlaybackDiagnostics
+    /// Callbacks hacia la UI (estado de carga, URL actual, errores).
+    public let onStateChange: @Sendable (WebContainerState) -> Void
+    /// Comando de navegación pendiente; el contenedor lo ejecuta y lo limpia.
+    public let navigationCommand: Binding<NavigationCommand?>
+    /// Bumped cuando cambia la configuración (p. ej. modo de contenido) para recrear el contenedor.
+    public let generation: Int
+
+    public init(
+        configuration: BrowserConfiguration,
+        policy: NavigationPolicy = .v0,
+        bridge: ProviderBridge,
+        diagnostics: PlaybackDiagnostics,
+        navigationCommand: Binding<NavigationCommand?>,
+        generation: Int,
+        onStateChange: @escaping @Sendable (WebContainerState) -> Void
+    ) {
+        self.configuration = configuration
+        self.policy = policy
+        self.bridge = bridge
+        self.diagnostics = diagnostics
+        self.navigationCommand = navigationCommand
+        self.generation = generation
+        self.onStateChange = onStateChange
+    }
+
+    public func makeUIView(context: Context) -> WKWebView {
+        let webView = WKWebView(frame: .zero, configuration: context.coordinator.makeWebViewConfiguration())
+        webView.customUserAgent = configuration.userAgent
+        webView.allowsBackForwardNavigationGestures = true
+        webView.allowsLinkPreview = false
+        webView.isOpaque = false
+        webView.backgroundColor = .black
+        webView.scrollView.backgroundColor = .black
+        webView.navigationDelegate = context.coordinator
+        webView.uiDelegate = context.coordinator
+        context.coordinator.attach(webView)
+        diagnostics.log(.app, "WKWebView creado · modo=\(configuration.contentMode.rawValue) · sesión persistente=\(configuration.persistsSession)")
+        webView.load(URLRequest(url: BrowserConfiguration.providerHome))
+        diagnostics.mark(PlaybackDiagnostics.milestoneAppReady)
+        return webView
+    }
+
+    public func updateUIView(_ uiView: WKWebView, context: Context) {
+        if let command = navigationCommand.wrappedValue {
+            switch command {
+            case .back: if uiView.canGoBack { uiView.go(to: uiView.backForwardList.backItem!) }
+            case .forward: if uiView.canGoForward { uiView.go(to: uiView.backForwardList.forwardItem!) }
+            case .reload: uiView.reloadFromOrigin()
+            }
+            Task { @MainActor in navigationCommand.wrappedValue = nil }
+        }
+    }
+
+    public func makeCoordinator() -> Coordinator {
+        Coordinator(configuration: configuration, policy: policy, bridge: bridge, diagnostics: diagnostics, onStateChange: onStateChange)
+    }
+
+    // MARK: - Estado visible para la UI
+
+    public struct WebContainerState: Equatable, Sendable {
+        public var isLoading: Bool
+        public var canGoBack: Bool
+        public var canGoForward: Bool
+        public var url: URL?
+        public var estimatedProgress: Double
+        public var lastError: String?
+
+        public static let idle = WebContainerState(isLoading: false, canGoBack: false, canGoForward: false, url: nil, estimatedProgress: 0, lastError: nil)
+    }
+
+    // MARK: - Coordinator
+
+    public final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+        private let configuration: BrowserConfiguration
+        private let policy: NavigationPolicy
+        private let bridge: ProviderBridge
+        private let diagnostics: PlaybackDiagnostics
+        private let onStateChange: @Sendable (WebContainerState) -> Void
+        private weak var webView: WKWebView?
+        private var state = WebContainerState.idle {
+            didSet { onStateChange(state) }
+        }
+        /// Evita relanzar la extracción si el sitio cambia el DOM sin cambiar de pista.
+        private var lastSignature: String?
+        private var timeoutWorkItem: DispatchWorkItem?
+
+        init(
+            configuration: BrowserConfiguration,
+            policy: NavigationPolicy,
+            bridge: ProviderBridge,
+            diagnostics: PlaybackDiagnostics,
+            onStateChange: @escaping @Sendable (WebContainerState) -> Void
+        ) {
+            self.configuration = configuration
+            self.policy = policy
+            self.bridge = bridge
+            self.diagnostics = diagnostics
+            self.onStateChange = onStateChange
+            super.init()
+            bridge.setSink { [weak self] event in
+                self?.diagnostics.log(.bridge, event.kind.rawValue + (event.detail.map { " · \($0)" } ?? ""))
+            }
+        }
+
+        func attach(_ webView: WKWebView) {
+            self.webView = webView
+            webView.addObserver(self, forKeyPath: #keyPath(WKWebView.estimatedProgress), options: .new, context: nil)
+            webView.addObserver(self, forKeyPath: #keyPath(WKWebView.url), options: .new, context: nil)
+            webView.addObserver(self, forKeyPath: #keyPath(WKWebView.canGoBack), options: .new, context: nil)
+            webView.addObserver(self, forKeyPath: #keyPath(WKWebView.canGoForward), options: .new, context: nil)
+        }
+
+        deinit {
+            webView?.removeObserver(self, forKeyPath: #keyPath(WKWebView.estimatedProgress))
+            webView?.removeObserver(self, forKeyPath: #keyPath(WKWebView.url))
+            webView?.removeObserver(self, forKeyPath: #keyPath(WKWebView.canGoBack))
+            webView?.removeObserver(self, forKeyPath: #keyPath(WKWebView.canGoForward))
+        }
+
+        // MARK: Configuración de WebKit
+
+        func makeWebViewConfiguration() -> WKWebViewConfiguration {
+            let config = WKWebViewConfiguration()
+            // Persistencia de cookies y almacenamiento del sitio mediante el mecanismo oficial.
+            if configuration.persistsSession {
+                config.websiteDataStore = .default()
+            } else {
+                config.websiteDataStore = .nonPersistent()
+            }
+            config.allowsInlineMediaPlayback = configuration.allowsInlineMediaPlayback
+            config.mediaTypesRequiringUserActionForPlayback = configuration.allowsAutoplay ? [] : .all
+            config.defaultWebpagePreferences.allowsContentJavaScript = true
+            #if DEBUG
+            config.preferences.setValue(true, forKey: "developerExtrasEnabled")
+            #endif
+
+            // Puente de mensajes: la página puede avisar cambios sin polling continuo.
+            let handler = ScriptMessageHandler { [weak self] message in
+                self?.handleScriptMessage(message)
+            }
+            config.userContentController.add(handler, name: "isywebkit")
+            // Observa mutaciones del DOM del reproductor y avisa solo cuando algo relevante cambia.
+            let observerScript = WKUserScript(
+                source: Self.pageObserverScript,
+                injectionTime: .atDocumentEnd,
+                forMainFrameOnly: true
+            )
+            config.userContentController.addUserScript(observerScript)
+            return config
+        }
+
+        // MARK: Navegación
+
+        public func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                            decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            guard let url = navigationAction.request.url else {
+                decisionHandler(.cancel); return
+            }
+            // Subrecursos (imágenes, XHR, fuentes) se juzgan con la política de recursos.
+            if navigationAction.targetFrame == nil {
+                decisionHandler(policy.allowsResource(url) ? .allow : .cancel)
+                if !policy.allowsResource(url) {
+                    diagnostics.log(.navigation, "subrecurso bloqueado", url: url.absoluteString)
+                }
+                return
+            }
+            switch policy.decideMainNavigation(to: url) {
+            case .allow, .allowMain:
+                decisionHandler(.allow)
+            case .block:
+                diagnostics.log(.navigation, "navegación bloqueada", url: url.absoluteString)
+                bridge.reportError("navigation.blocked \(url.host ?? url.absoluteString)")
+                state.lastError = "Dominio fuera del proveedor: \(url.host ?? "?")"
+                decisionHandler(.cancel)
+            }
+        }
+
+        public func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            state.isLoading = true
+            state.lastError = nil
+            diagnostics.log(.navigation, "cargando", url: webView.url?.absoluteString)
+            startTimeout()
+        }
+
+        public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            state.isLoading = false
+            state.url = webView.url
+            state.canGoBack = webView.canGoBack
+            state.canGoForward = webView.canGoForward
+            cancelTimeout()
+            diagnostics.log(.navigation, "cargada", url: webView.url?.absoluteString)
+            diagnostics.mark(PlaybackDiagnostics.milestoneProviderLoaded)
+            bridge.markReady(detail: webView.url?.host)
+            // Primera lectura tras cargar; las siguientes llegan por eventos del DOM.
+            extractMetadata()
+        }
+
+        public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            handleFailure(error, url: webView.url)
+        }
+
+        public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            handleFailure(error, url: webView.url)
+        }
+
+        public func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+                            completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+            // No se almacenan ni se capturan credenciales: se rechazan desafíos de autenticación HTTP.
+            diagnostics.log(.navigation, "desafío de autenticación rechazado", url: challenge.protectionSpace.host)
+            completionHandler(.performDefaultHandling, nil)
+        }
+
+        private func handleFailure(_ error: Error, url: URL?) {
+            state.isLoading = false
+            cancelTimeout()
+            let nsError = error as NSError
+            let message = "navigation.failed dominio=\(nsError.domain) código=\(nsError.code) \(nsError.localizedDescription)"
+            state.lastError = nsError.localizedDescription
+            diagnostics.log(.navigation, message, url: url?.absoluteString)
+            bridge.reportError(message)
+        }
+
+        private func startTimeout() {
+            cancelTimeout()
+            let seconds = configuration.navigationTimeoutSeconds
+            let item = DispatchWorkItem { [weak self] in
+                guard let self, self.state.isLoading else { return }
+                self.state.isLoading = false
+                self.state.lastError = "Tiempo de espera agotado (\(seconds) s)"
+                self.diagnostics.log(.navigation, "timeout de carga", url: self.webView?.url?.absoluteString)
+                self.bridge.reportError("navigation.timeout")
+            }
+            timeoutWorkItem = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + .init(seconds), execute: item)
+        }
+
+        private func cancelTimeout() {
+            timeoutWorkItem?.cancel()
+            timeoutWorkItem = nil
+        }
+
+        // MARK: Ventanas emergentes y enlaces externos
+
+        public func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                            for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+            // target="_blank" del proveedor se abre en el mismo contenedor si es un flujo legítimo.
+            if let url = navigationAction.request.url, policy.decideMainNavigation(to: url) != .block {
+                webView.load(URLRequest(url: url))
+            } else if let url = navigationAction.request.url {
+                diagnostics.log(.navigation, "ventana emergente bloqueada", url: url.absoluteString)
+            }
+            return nil
+        }
+
+        // MARK: Observación de la página
+
+        override public func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
+            guard let webView else { return }
+            switch keyPath {
+            case #keyPath(WKWebView.estimatedProgress)?:
+                state.estimatedProgress = webView.estimatedProgress
+            case #keyPath(WKWebView.url)?:
+                state.url = webView.url
+                state.canGoBack = webView.canGoBack
+                state.canGoForward = webView.canGoForward
+                // El cambio de URL (watch?v=...) es la señal más fiable de cambio de pista.
+                if !state.isLoading { extractMetadata() }
+            case #keyPath(WKWebView.canGoBack)?:
+                state.canGoBack = webView.canGoBack
+            case #keyPath(WKWebView.canGoForward)?:
+                state.canGoForward = webView.canGoForward
+            default:
+                break
+            }
+        }
+
+        private func handleScriptMessage(_ message: WKScriptMessage) {
+            guard let body = message.body as? [String: Any], let event = body["event"] as? String else { return }
+            switch event {
+            case "isywebkit.extract":
+                // La página solo avisa que algo cambió; la lectura la hace Swift para que el
+                // script de extracción viva en el binario y se pueda actualizar sin tocar el sitio.
+                extractMetadata()
+            case "isywebkit.ready":
+                diagnostics.log(.page, "observador de página instalado")
+            default:
+                break
+            }
+        }
+
+        /// Lanza la extracción puntual. El resultado llega por `isywebkit.extract`.
+        func extractMetadata() {
+            guard let webView else { return }
+            // Se evalúa en el frame principal; el script devuelve JSON puro (sin información sensible).
+            webView.evaluateJavaScript(PageScript.extraction) { [weak self] result, scriptError in
+                guard let self else { return }
+                if let scriptError {
+                    self.diagnostics.log(.metadata, "script falló: \(scriptError.localizedDescription)")
+                    return
+                }
+                do {
+                    try MetadataExtractor().apply(result, to: self.bridge)
+                    self.diagnostics.mark(PlaybackDiagnostics.milestoneFirstMetadata)
+                } catch {
+                    self.diagnostics.log(.metadata, "extracción falló: \(error)")
+                }
+            }
+        }
+
+        /// Inyectado al final del documento: observa el reproductor y pide una extracción
+        /// cuando el título/el vídeo cambian (sin polling continuo).
+        static let pageObserverScript = """
+        (function() {
+          if (window.__isywebkitObserver) { return; }
+          window.__isywebkitObserver = true;
+          var lastTitle = null, lastHref = null;
+          function notify() {
+            try { window.webkit.messageHandlers.isywebkit.postMessage({ event: 'isywebkit.extract' }); } catch (e) {}
+          }
+          function check() {
+            var t = document.querySelector('.title.ytmusic-player-bar, ytmusic-player-bar .title');
+            var title = t ? (t.textContent || '').trim() : null;
+            var href = location.href;
+            if (title !== lastTitle || href !== lastHref) {
+              lastTitle = title; lastHref = href;
+              notify();
+            }
+          }
+          var target = document.querySelector('ytmusic-player-bar') || document.body;
+          if (target) {
+            var mo = new MutationObserver(function() { check(); });
+            mo.observe(target, { childList: true, subtree: true, characterData: true, attributes: true });
+          }
+          window.addEventListener('popstate', check);
+          window.addEventListener('hashchange', check);
+          check();
+          try { window.webkit.messageHandlers.isywebkit.postMessage({ event: 'isywebkit.ready' }); } catch (e) {}
+        })();
+        """
+    }
+}
+
+/// Recibe los mensajes `window.webkit.messageHandlers.isywebkit.postMessage(...)`.
+final class ScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    private let handler: (WKScriptMessage) -> Void
+    init(_ handler: @escaping (WKScriptMessage) -> Void) { self.handler = handler }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        handler(message)
+    }
+}

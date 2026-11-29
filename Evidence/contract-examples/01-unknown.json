@@ -1,0 +1,27 @@
+{
+  "capabilities" : {
+    "metadata" : true,
+    "next" : false,
+    "pause" : false,
+    "play" : false,
+    "previous" : false,
+    "search" : true,
+    "seek" : false
+  },
+  "playback" : {
+    "owner" : "external_provider",
+    "position_ms" : null,
+    "state" : "unknown"
+  },
+  "provider" : "youtube_music",
+  "schema" : "music-provider.v1",
+  "track" : {
+    "album" : null,
+    "artwork_url" : null,
+    "canonical_url" : null,
+    "duration_ms" : null,
+    "id" : null,
+    "title" : null,
+    "artist" : null
+  }
+}
