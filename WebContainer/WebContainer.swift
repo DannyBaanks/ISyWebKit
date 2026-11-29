@@ -14,6 +14,9 @@ public struct WebContainer: UIViewRepresentable {
     public let diagnostics: PlaybackDiagnostics
     /// Callbacks hacia la UI (estado de carga, URL actual, errores).
     public let onStateChange: @Sendable (WebContainerState) -> Void
+    /// Sesión de audio y política de relanzado al volver del segundo plano.
+    /// Opcional: sin él, el contenedor funciona igual (útil en pruebas y en Linux).
+    public let audioSession: AudioSessionController?
     /// Comando de navegación pendiente; el contenedor lo ejecuta y lo limpia.
     public let navigationCommand: Binding<NavigationCommand?>
     /// Bumped cuando cambia la configuración (p. ej. modo de contenido) para recrear el contenedor.
@@ -26,6 +29,7 @@ public struct WebContainer: UIViewRepresentable {
         diagnostics: PlaybackDiagnostics,
         navigationCommand: Binding<NavigationCommand?>,
         generation: Int,
+        audioSession: AudioSessionController? = nil,
         onStateChange: @escaping @Sendable (WebContainerState) -> Void
     ) {
         self.configuration = configuration
@@ -34,6 +38,7 @@ public struct WebContainer: UIViewRepresentable {
         self.diagnostics = diagnostics
         self.navigationCommand = navigationCommand
         self.generation = generation
+        self.audioSession = audioSession
         self.onStateChange = onStateChange
     }
 
@@ -48,8 +53,17 @@ public struct WebContainer: UIViewRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         context.coordinator.attach(webView)
+        // Sin una sesión de audio activa, iOS pausa el reproductor al minimizar.
+        audioSession?.configureIfNeeded()
+        context.coordinator.observeLifecycle(audioSession: audioSession)
         diagnostics.log(.app, "WKWebView creado · modo=\(configuration.contentMode.rawValue) · sesión persistente=\(configuration.persistsSession)")
-        webView.load(URLRequest(url: BrowserConfiguration.providerHome))
+        // La carga espera a que el bloqueador esté instalado: si se carga antes, el primer
+        // arranque (sin lista cacheada) navega sin reglas y los anuncios se cuelan.
+        context.coordinator.installContentRules(into: webView.configuration.userContentController) {
+            DispatchQueue.main.async {
+                webView.load(URLRequest(url: BrowserConfiguration.providerHome))
+            }
+        }
         diagnostics.mark(PlaybackDiagnostics.milestoneAppReady)
         return webView
     }
@@ -166,7 +180,6 @@ public struct WebContainer: UIViewRepresentable {
                 forMainFrameOnly: true
             )
             config.userContentController.addUserScript(observerScript)
-            installContentRules(into: config.userContentController)
             return config
         }
 
@@ -175,21 +188,37 @@ public struct WebContainer: UIViewRepresentable {
         /// Compila (o reutiliza) la lista de reglas de `ContentRules` y la instala en el
         /// controlador de contenido. Es el mecanismo público de WebKit (`WKContentRuleListStore`);
         /// la lista se cachea por identificador entre ejecuciones.
-        private func installContentRules(into controller: WKUserContentController) {
+        /// Instala las reglas **antes** de cargar la página.
+        ///
+        /// Antes se llamaba desde `makeWebViewConfiguration`, pero la compilación es
+        /// asíncrona y `makeUIView` cargaba el sitio de inmediato: en el primer arranque
+        /// (sin lista cacheada) YouTube Music empezaba a cargar sin bloqueador. Por eso
+        /// parecía que "no venía metido desde la compilación". Ahora la carga espera.
+        func installContentRules(into controller: WKUserContentController,
+                                 completion: @escaping @Sendable () -> Void) {
             guard configuration.blockYouTubeAds else {
                 diagnostics.log(.page, "bloqueo de anuncios: desactivado")
+                completion()
                 return
             }
             guard let store = WKContentRuleListStore.default() else {
                 diagnostics.log(.page, "bloqueo de anuncios: WKContentRuleListStore no disponible")
+                completion()
                 return
             }
-            guard let json = (try? ContentRules.jsonData()).flatMap({ String(data: $0, encoding: .utf8) }) else {
+            // Preferencia: las reglas que el build embebió en el bundle. Si no están
+            // (tests, ejecución sin bundle), se generan desde el código como respaldo.
+            let embedded = ContentRules.embeddedRules()
+            let rules = embedded ?? ContentRules.youtubeAds
+            let source = embedded == nil ? "runtime" : "bundle"
+            guard let json = (try? ContentRules.jsonData(for: rules))
+                    .flatMap({ String(data: $0, encoding: .utf8) }) else {
                 diagnostics.log(.page, "bloqueo de anuncios: no se pudieron serializar las reglas")
+                completion()
                 return
             }
             let identifier = ContentRules.youtubeAdsIdentifier
-            let ruleCount = ContentRules.youtubeAds.count
+            let ruleCount = rules.count
             let install: @Sendable (WKContentRuleList?) -> Void = { [weak self] list in
                 DispatchQueue.main.async {
                     guard let self else { return }
@@ -198,8 +227,9 @@ public struct WebContainer: UIViewRepresentable {
                     if list == nil {
                         self.diagnostics.log(.page, "bloqueo de anuncios: no se pudo compilar la lista")
                     } else {
-                        self.diagnostics.log(.page, "bloqueo de anuncios activo: \(ruleCount) reglas, solo youtube.com")
+                        self.diagnostics.log(.page, "bloqueo de anuncios activo: \(ruleCount) reglas (\(source)), solo youtube.com")
                     }
+                    completion()
                 }
             }
             store.lookUpContentRuleList(forIdentifier: identifier) { [weak self] cached, _ in
@@ -355,6 +385,82 @@ public struct WebContainer: UIViewRepresentable {
                 diagnostics.log(.page, "observador de página instalado")
             default:
                 break
+            }
+        }
+
+        // MARK: Ciclo de vida y audio en segundo plano
+
+        /// `true` si había audio sonando cuando la app se fue a segundo plano.
+        private var wasPlayingWhenLeaving = false
+        private var lifecycleObservers: [NSObjectProtocol] = []
+
+        /// Observa el ciclo de vida para que la música no muera al minimizar.
+        ///
+        /// iOS pausa el audio de un WKWebView al pasar a segundo plano salvo que la app
+        /// declare `UIBackgroundModes: audio` y tenga la sesión activa. Con ambas cosas el
+        /// audio sigue; al volver, se relanza **solo si sonaba** (`AudioSessionPlan`).
+        func observeLifecycle(audioSession: AudioSessionController?) {
+            guard let audioSession, lifecycleObservers.isEmpty else { return }
+            let center = NotificationCenter.default
+
+            let resign = center.addObserver(
+                forName: UIApplication.willResignActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                guard let self else { return }
+                self.probePlayback { probe in
+                    Task { @MainActor in
+                        self.wasPlayingWhenLeaving = audioSession.willResignActive(probe: probe)
+                    }
+                }
+            }
+
+            let become = center.addObserver(
+                forName: UIApplication.didBecomeActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                guard let self else { return }
+                Task { @MainActor in
+                    let shouldResume = audioSession.didBecomeActive(wasPlaying: self.wasPlayingWhenLeaving)
+                    guard shouldResume else { return }
+                    self.resumePlayback()
+                }
+            }
+
+            lifecycleObservers = [resign, become]
+        }
+
+        /// Pregunta a la página si hay audio sonando. Si el script falla, se asume que no:
+        /// nunca se relanza a ciegas.
+        private func probePlayback(_ completion: @escaping @Sendable (PlaybackProbe) -> Void) {
+            guard let webView else { completion(.unknown); return }
+            webView.evaluateJavaScript(AudioProbeScript.status) { result, _ in
+                guard let json = result as? String,
+                      let data = json.data(using: .utf8),
+                      let object = try? JSONSerialization.jsonObject(with: data) as? [String: Bool]
+                else {
+                    completion(.unknown)
+                    return
+                }
+                completion(PlaybackProbe(
+                    isPlaying: object["isPlaying"] ?? false,
+                    hasPlayer: object["hasPlayer"] ?? false
+                ))
+            }
+        }
+
+        /// Continúa el audio que ya estaba sonando. No elige canción ni pulsa controles del sitio.
+        private func resumePlayback() {
+            guard let webView else { return }
+            webView.evaluateJavaScript(AudioProbeScript.resume) { [weak self] result, error in
+                guard let self else { return }
+                if let error {
+                    self.diagnostics.log(.app, "relanzado de audio falló: \(error.localizedDescription)")
+                    return
+                }
+                self.diagnostics.log(.app, "audio relanzado al volver: \(result as? String ?? "?")")
             }
         }
 

@@ -33,6 +33,8 @@ final class AppModel: ObservableObject {
 
     let bridge: ProviderBridge
     let diagnostics: PlaybackDiagnostics
+    /// Sesión de audio y política de relanzado al volver del segundo plano.
+    let audioSession: AudioSessionController
 
     /// Cambia cuando la configuración requiere recrear el contenedor web.
     @Published private(set) var generation = 0
@@ -42,6 +44,9 @@ final class AppModel: ObservableObject {
         let diagnostics = PlaybackDiagnostics()
         self.diagnostics = diagnostics
         self.bridge = ProviderBridge()
+        // Categoría `playback` + UIBackgroundModes:audio (Info.plist) = el audio sigue al
+        // minimizar. Sin las dos cosas, iOS pausa el reproductor.
+        self.audioSession = AudioSessionController(policy: .relaunchIfPlaying, diagnostics: diagnostics)
         self.snapshot = bridge.current()
         bridge.setSink { [weak self] event in
             Task { @MainActor [weak self] in
@@ -68,6 +73,15 @@ final class AppModel: ObservableObject {
     }
 
     /// Exporta el contrato y el registro de diagnóstico a un archivo JSON en el contenedor de la app.
+    /// Activa o desactiva el relanzado automático del audio al volver del segundo plano.
+    /// Si no había audio sonando, no se relanza nada (regla del usuario).
+    func setBackgroundRelaunch(_ enabled: Bool) {
+        audioSession.setPolicy(enabled ? .relaunchIfPlaying : .off)
+        objectWillChange.send()
+    }
+
+    var backgroundRelaunchEnabled: Bool { audioSession.policy == .relaunchIfPlaying }
+
     /// Activa o desactiva el bloqueo de anuncios de YouTube (solo youtube.com).
     func toggleAdBlocking() {
         configuration.blockYouTubeAds.toggle()

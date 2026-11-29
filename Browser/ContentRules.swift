@@ -122,6 +122,23 @@ public enum ContentRules {
         return rules
     }
 
+    /// Nombre del recurso que el build copia al bundle (`scripts/build-ipa.sh`).
+    public static let embeddedResourceName = "content-rules.json"
+
+    /// Reglas tal como viajan en el bundle, si el build las embebió.
+    ///
+    /// El build compila esta lista desde `cosmeticSelectors`/`networkFilters` y la copia
+    /// al `.app`, de modo que el primer arranque no depende de generarlas en runtime.
+    /// Devuelve `nil` cuando no existe el recurso (tests en Linux, ejecución sin bundle).
+    public static func embeddedRules(in bundle: Bundle = .main) -> [ContentRule]? {
+        guard let url = bundle.url(forResource: "content-rules", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let rules = try? JSONDecoder().decode([ContentRule].self, from: data),
+              !rules.isEmpty
+        else { return nil }
+        return rules
+    }
+
     /// JSON que recibe `WKContentRuleListStore.compileContentRuleList`.
     public static func jsonData(for rules: [ContentRule] = youtubeAds) throws -> Data {
         let encoder = JSONEncoder()

@@ -99,3 +99,50 @@ final class ContentRulesTests: XCTestCase {
         XCTAssertTrue(BrowserConfiguration().blockYouTubeAds)
     }
 }
+
+/// El build embebe las reglas en `Resources/content-rules.json`. Si ese archivo y el
+/// código divergen, el primer arranque bloquearía con reglas viejas: este test lo impide.
+final class EmbeddedContentRulesTests: XCTestCase {
+
+    /// Localiza el JSON en el repo, subiendo desde el archivo de test.
+    private func repoRulesURL() -> URL? {
+        var dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        for _ in 0..<6 {
+            let candidate = dir.appendingPathComponent("Resources/content-rules.json")
+            if FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+            dir = dir.deletingLastPathComponent()
+        }
+        return nil
+    }
+
+    func testEmbeddedRulesMatchTheCode() throws {
+        let url = try XCTUnwrap(repoRulesURL(), "falta Resources/content-rules.json; ejecuta scripts/embed-content-rules.sh")
+        let data = try Data(contentsOf: url)
+        let embedded = try JSONDecoder().decode([ContentRule].self, from: data)
+        let fromCode = ContentRules.youtubeAds
+
+        XCTAssertEqual(embedded.count, fromCode.count,
+                       "reglas embebidas desactualizadas: ejecuta scripts/embed-content-rules.sh")
+        XCTAssertEqual(embedded, fromCode, "el JSON embebido no coincide con ContentRules.youtubeAds")
+    }
+
+    func testEveryEmbeddedRuleIsScopedToYouTube() throws {
+        let url = try XCTUnwrap(repoRulesURL())
+        let embedded = try JSONDecoder().decode([ContentRule].self, from: Data(contentsOf: url))
+        for rule in embedded {
+            XCTAssertEqual(rule.trigger.ifDomain, ContentRules.youtubeScope,
+                           "toda regla debe estar acotada a *youtube.com: \(rule.trigger.urlFilter)")
+        }
+    }
+
+    func testEmbeddedRulesNeverBlockTheAudioStream() throws {
+        let url = try XCTUnwrap(repoRulesURL())
+        let embedded = try JSONDecoder().decode([ContentRule].self, from: Data(contentsOf: url))
+        for rule in embedded where rule.action.type == "block" {
+            let f = rule.trigger.urlFilter
+            for safe in ["googlevideo", "ytimg", "gstatic", "googleapis", "youtubei"] {
+                XCTAssertFalse(f.contains(safe), "no debe bloquear \(safe): \(f)")
+            }
+        }
+    }
+}

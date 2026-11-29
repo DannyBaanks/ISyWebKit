@@ -12,6 +12,7 @@ struct ContentView: View {
                 diagnostics: model.diagnostics,
                 navigationCommand: $model.navigationCommand,
                 generation: model.generation,
+                audioSession: model.audioSession,
                 onStateChange: { state in Task { @MainActor in model.webState = state } }
             )
             .id(model.generation)   // recrea el WKWebView cuando cambia el User-Agent o la sesión
@@ -134,6 +135,15 @@ struct DiagnosticsView: View {
                         set: { _ in model.toggleSessionPersistence() }
                     ))
                     Text("Se usan los mecanismos oficiales de WebKit (WKWebsiteDataStore). No se almacenan contraseñas.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Section("Audio en segundo plano") {
+                    Toggle("Relanzar el audio al volver", isOn: Binding(
+                        get: { model.backgroundRelaunchEnabled },
+                        set: { model.setBackgroundRelaunch($0) }
+                    ))
+                    Text("Con la app minimizada la música sigue sonando (categoría de audio *playback* + modo de fondo *audio*). Al volver, se relanza el reproductor **solo si había audio sonando**; si estaba en silencio o pausado, no se relanza nada. Desactiva esta opción si prefieres que al volver la música quede en pausa.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }

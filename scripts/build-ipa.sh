@@ -14,6 +14,10 @@ exec 9>"$work/build.lock"
 flock 9
 
 # El paquete usa ISY_WEBKIT_IOS=1 para incluir el ejecutable (en Linux `swift test` lo omite).
+# Las reglas del bloqueador se embeben en el bundle: si se generan sólo en runtime,
+# el primer arranque compila mientras la página ya carga y no bloquea nada.
+"$repo/scripts/embed-content-rules.sh"
+
 export ISY_WEBKIT_IOS=1
 (cd "$repo" && xtool dev build -c release --ipa)
 
@@ -52,6 +56,16 @@ if left:
 plistlib.dump(info, open(path, "wb"), fmt=plistlib.FMT_BINARY)
 print("Info.plist:", info["CFBundleIdentifier"], info["CFBundleShortVersionString"])
 PY
+# Copia las reglas al bundle. La app las prefiere al recurso y cae al generador sólo
+# si el archivo no está (p. ej. en `swift test` sobre Linux).
+rules="$repo/Resources/content-rules.json"
+if [[ -f "$rules" ]]; then
+  cp "$rules" "$tmp/Payload/ISyWebKit.app/content-rules.json"
+  echo "reglas embebidas: $(python3 -c "import json,sys;print(len(json.load(open(sys.argv[1]))))" "$rules") en el bundle"
+else
+  echo "AVISO: no hay Resources/content-rules.json; el bloqueador se generará en runtime" >&2
+fi
+
 mkdir -p "$(dirname "$out")"
 (cd "$tmp" && zip -qr "$out" Payload)
 echo "IPA: $out"
