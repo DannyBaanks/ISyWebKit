@@ -33,11 +33,25 @@ public struct NavigationPolicy: Sendable {
         self.resourceHostSuffixes = resourceHostSuffixes
     }
 
-    /// Política V0. Los flujos de autenticación de Google (`accounts.google.com`) se
-    /// incluyen porque el inicio de sesión legítimo los requiere; si Google rechaza
-    /// autenticar dentro de WKWebView, se documenta como limitación, no se elude.
+    /// Política V0. El inicio de sesión de Google es el ÚNICO flujo externo al proveedor
+    /// que se admite como navegación principal, y se limita a los hosts exactos que Google
+    /// usa para autenticar. Todo lo demás fuera de YouTube se bloquea: no se convierte en un
+    /// navegador general.
+    ///
+    /// Si Google rechaza autenticar dentro de WKWebView, se documenta como limitación
+    /// (`NOT_DEMONSTRATED`/`UNSUPPORTED`), no se elude.
+    ///
+    /// Nota: `accounts.google.com` faltaba en V0 aunque el comentario lo daba por incluido;
+    /// sin él, `decideMainNavigation` bloqueaba el login y el OAuth era imposible.
     public static let v0 = NavigationPolicy(
-        mainHosts: ["music.youtube.com", "www.youtube.com", "m.youtube.com", "youtube.com", "accounts.youtube.com"],
+        mainHosts: [
+            // Proveedor.
+            "music.youtube.com", "www.youtube.com", "m.youtube.com", "youtube.com",
+            // Salto interno de YouTube hacia el login.
+            "accounts.youtube.com",
+            // Flujo de autenticación de Google (login de YouTube Music).
+            "accounts.google.com", "accounts.google.co", "accounts.google.com.mx",
+        ],
         mainHostSuffixes: [],
         resourceHostSuffixes: [
             "google.com", "googleusercontent.com", "gstatic.com", "googleapis.com", "ytimg.com",
@@ -45,6 +59,21 @@ public struct NavigationPolicy: Sendable {
             "doubleclick.net", "googlesyndication.com", "googletagmanager.com", "crashlytics.com",
         ]
     )
+
+    /// Hosts del flujo de inicio de sesión de Google, admitidos como navegación principal
+    /// aunque no pertenezcan al proveedor. Es la única excepción fuera de YouTube.
+    public static let googleSignInHosts: Set<String> = [
+        "accounts.google.com",
+        "accounts.google.co",
+        "accounts.google.com.mx",
+        "accounts.youtube.com",
+    ]
+
+    /// `true` si la URL es parte del flujo de autenticación de Google.
+    public func isGoogleSignIn(_ url: URL) -> Bool {
+        guard let host = host(of: url) else { return false }
+        return Self.googleSignInHosts.contains(host)
+    }
 
     public func host(of url: URL) -> String? {
         url.host?.lowercased()

@@ -14,6 +14,42 @@ final class PolicyAndDiagnosticsTests: XCTestCase {
         XCTAssertEqual(policy.decideMainNavigation(to: url("https://www.youtube.com/")), .allowMain)
     }
 
+    /// Regresión: `accounts.google.com` faltaba en la lista aunque el comentario lo daba por
+    /// incluido, así que el login de YouTube Music se bloqueaba y el OAuth era imposible.
+    func testGoogleSignInIsAllowedAsMainNavigation() {
+        for s in [
+            "https://accounts.google.com/ServiceLogin",
+            "https://accounts.google.com/signin/v2/identifier",
+            "https://accounts.google.com/o/oauth2/auth",
+            "https://accounts.google.com.mx/ServiceLogin",
+        ] {
+            XCTAssertEqual(policy.decideMainNavigation(to: url(s)), .allowMain, "debe permitir \(s)")
+            XCTAssertTrue(policy.isGoogleSignIn(url(s)), "\(s) debe reconocerse como flujo de login")
+        }
+    }
+
+    /// El flujo de login se limita a los hosts de Google: no abre la puerta a nada más.
+    func testGoogleSignInDoesNotWidenThePolicy() {
+        for s in [
+            "https://google.com/",                  // dominio raíz, no es login
+            "https://mail.google.com/",
+            "https://drive.google.com/",
+            "https://accounts.google.com.evil.io/", // sufijo falso
+            "https://evilaccounts.google.com/",
+            "https://myaccount.google.com/",
+        ] {
+            XCTAssertEqual(policy.decideMainNavigation(to: url(s)), .block, "debe bloquear \(s)")
+        }
+    }
+
+    /// Solo el flujo de Google es la excepción: el resto de dominios externos sigue fuera.
+    func testOnlyGoogleSignInIsExemptFromTheProvider() {
+        XCTAssertTrue(policy.isGoogleSignIn(url("https://accounts.google.com/x")))
+        XCTAssertFalse(policy.isGoogleSignIn(url("https://music.youtube.com/")))
+        XCTAssertFalse(policy.isGoogleSignIn(url("https://example.com/")))
+        XCTAssertFalse(policy.isGoogleSignIn(url("about:blank")))
+    }
+
     func testArbitraryDomainsAreBlocked() {
         for s in ["https://example.com/", "https://evil.youtube.com.attacker.io/", "http://music.youtube.com/",
                   "https://music.youtube.com.evil.io/", "ftp://music.youtube.com/", "https://localhost/", "file:///etc/passwd"] {

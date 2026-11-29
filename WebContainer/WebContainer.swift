@@ -146,6 +146,10 @@ public struct WebContainer: UIViewRepresentable {
             config.allowsInlineMediaPlayback = configuration.allowsInlineMediaPlayback
             config.mediaTypesRequiringUserActionForPlayback = configuration.allowsAutoplay ? [] : .all
             config.defaultWebpagePreferences.allowsContentJavaScript = true
+            // Necesario para que Google pueda abrir su ventana de inicio de sesión: sin esto
+            // WKWebView no invoca createWebViewWith y el popup del OAuth muere en silencio.
+            // No convierte la app en un navegador: la política sigue decidiendo qué se abre.
+            config.preferences.javaScriptCanOpenWindowsAutomatically = true
             #if DEBUG
             config.preferences.setValue(true, forKey: "developerExtrasEnabled")
             #endif
@@ -301,11 +305,19 @@ public struct WebContainer: UIViewRepresentable {
 
         public func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                             for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-            // target="_blank" del proveedor se abre en el mismo contenedor si es un flujo legítimo.
-            if let url = navigationAction.request.url, policy.decideMainNavigation(to: url) != .block {
+            // target="_blank" del proveedor (y la ventana de login de Google) se abre en el
+            // mismo contenedor si es un flujo legítimo. La política es la única autoridad:
+            // fuera de YouTube y del flujo de Google, se bloquea.
+            guard let url = navigationAction.request.url else { return nil }
+            switch policy.decideMainNavigation(to: url) {
+            case .allow, .allowMain:
+                if policy.isGoogleSignIn(url) {
+                    diagnostics.log(.navigation, "inicio de sesión de Google en el contenedor", url: url.absoluteString)
+                }
                 webView.load(URLRequest(url: url))
-            } else if let url = navigationAction.request.url {
+            case .block:
                 diagnostics.log(.navigation, "ventana emergente bloqueada", url: url.absoluteString)
+                bridge.reportError("popup.blocked \(url.host ?? url.absoluteString)")
             }
             return nil
         }
