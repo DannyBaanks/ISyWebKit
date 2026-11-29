@@ -13,6 +13,11 @@ struct ContentView: View {
                 navigationCommand: $model.navigationCommand,
                 generation: model.generation,
                 audioSession: model.audioSession,
+                onScrollActivity: { scrolling in
+                    Task { @MainActor in
+                        if model.isScrolling != scrolling { model.isScrolling = scrolling }
+                    }
+                },
                 onStateChange: { state in Task { @MainActor in model.webState = state } }
             )
             .id(model.generation)   // recrea el WKWebView cuando cambia el User-Agent o la sesión
@@ -28,7 +33,7 @@ struct ContentView: View {
                 if let error = model.webState.lastError {
                     ErrorBanner(message: error) { model.navigationCommand = .reload }
                 }
-                ToolbarView()
+                ToolbarView(isScrolling: model.isScrolling)
             }
         }
         .sheet(isPresented: $model.diagnosticsVisible) {
@@ -60,44 +65,77 @@ private struct ErrorBanner: View {
     }
 }
 
+/// Barra de navegación flotante.
+///
+/// Antes era una franja opaca pegada al borde inferior, y ahí YouTube Music dibuja su
+/// reproductor: el recuadro del dominio lo tapaba (visto en dispositivo, 2026-11-29).
+/// Ahora flota **por encima** del contenido, sin fondo que oculte nada, y se aparta con
+/// un velo al hacer scroll para dejar ver el reproductor completo. Un toque la devuelve.
+///
+/// El relleno inferior reserva la altura del reproductor del sitio para que los controles
+/// flotantes no caigan sobre él cuando está colapsado.
 private struct ToolbarView: View {
     @EnvironmentObject private var model: AppModel
+    /// `true` mientras el usuario hace scroll: la barra se aparta y se atenúa.
+    var isScrolling: Bool = false
 
     var body: some View {
-        HStack(spacing: 14) {
-            Button { model.navigationCommand = .back } label: { Image(systemName: "chevron.left") }
+        HStack(spacing: 18) {
+            control("chevron.left") { model.navigationCommand = .back }
                 .disabled(!model.webState.canGoBack)
-            Button { model.navigationCommand = .forward } label: { Image(systemName: "chevron.right") }
+            control("chevron.right") { model.navigationCommand = .forward }
                 .disabled(!model.webState.canGoForward)
-            Button { model.navigationCommand = .reload } label: { Image(systemName: "arrow.clockwise") }
+            control("arrow.clockwise") { model.navigationCommand = .reload }
 
-            Spacer()
+            Spacer(minLength: 8)
 
             Text(hostLabel)
                 .font(.caption2.monospaced())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.white.opacity(0.55))
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
 
-            Spacer()
+            Spacer(minLength: 8)
 
             Button {
                 model.setContentMode(model.configuration.contentMode == .desktop ? .mobile : .desktop)
             } label: {
                 Text(model.configuration.contentMode.label)
                     .font(.caption2.bold())
-                    .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(.quaternary, in: Capsule())
+                    .foregroundStyle(.white.opacity(0.75))
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(.white.opacity(0.10), in: Capsule())
             }
 
-            Button {
-                model.diagnosticsVisible = true
-            } label: {
-                Image(systemName: "waveform.path.ecg")
-            }
+            control("waveform.path.ecg") { model.diagnosticsVisible = true }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(.ultraThinMaterial)
+        // Sin `background(.ultraThinMaterial)`: el material sólido era lo que tapaba el
+        // reproductor. Solo un velo tenue que se apaga al hacer scroll.
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .background {
+            // Velo muy tenue de arriba a abajo para que los iconos se lean sobre cualquier
+            // carátula, sin bloquear la vista. En reposo se nota apenas; al hacer scroll
+            // desaparece del todo.
+            LinearGradient(
+                colors: [.black.opacity(isScrolling ? 0.0 : 0.28), .black.opacity(isScrolling ? 0.0 : 0.12)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea(edges: .bottom)
+        }
+        .opacity(isScrolling ? 0.25 : 1.0)
+        .animation(.easeOut(duration: 0.22), value: isScrolling)
+    }
+
+    private func control(_ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.85))
+                .frame(width: 30, height: 28)
+                .contentShape(Rectangle())
+        }
     }
 
     private var hostLabel: String {
@@ -154,6 +192,20 @@ struct DiagnosticsView: View {
                     ))
                     LabeledContent("Reglas aplicadas", value: model.webState.contentRuleCount > 0 ? "\(model.webState.contentRuleCount)" : "—")
                     LabeledContent("Anuncios bloqueados", value: "\(model.webState.adBlockCount)")
+                    // Hosts bloqueados en esta sesión, con su número de cortes. Sirve para
+                    // cazar patrones de anuncios con evidencia en vez de adivinar.
+                    ForEach(Array(model.webState.blockedAdHosts.sorted { $0.value > $1.value }.enumerated()), id: \.offset) { _, entry in
+                        HStack {
+                            Text(entry.key)
+                                .font(.system(size: 11, design: .monospaced))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer()
+                            Text("×\(entry.value)")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                     Text("Reglas declarativas de WebKit acotadas a *youtube.com: ocultan banners y overlays publicitarios y bloquean peticiones a servidores de anuncios de Google. No afectan a ningún otro dominio. No eliminan los anuncios insertados por el servidor dentro del vídeo. Si YouTube muestra el aviso de bloqueadores de anuncios, desactiva esta opción para recuperar la reproducción.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)

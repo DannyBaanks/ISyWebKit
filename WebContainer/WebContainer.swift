@@ -17,6 +17,8 @@ public struct WebContainer: UIViewRepresentable {
     /// Sesión de audio y política de relanzado al volver del segundo plano.
     /// Opcional: sin él, el contenedor funciona igual (útil en pruebas y en Linux).
     public let audioSession: AudioSessionController?
+    /// Avisa del desplazamiento para apartar los controles flotantes. Opcional.
+    public let onScrollActivity: (@Sendable (Bool) -> Void)?
     /// Comando de navegación pendiente; el contenedor lo ejecuta y lo limpia.
     public let navigationCommand: Binding<NavigationCommand?>
     /// Bumped cuando cambia la configuración (p. ej. modo de contenido) para recrear el contenedor.
@@ -30,6 +32,7 @@ public struct WebContainer: UIViewRepresentable {
         navigationCommand: Binding<NavigationCommand?>,
         generation: Int,
         audioSession: AudioSessionController? = nil,
+        onScrollActivity: (@Sendable (Bool) -> Void)? = nil,
         onStateChange: @escaping @Sendable (WebContainerState) -> Void
     ) {
         self.configuration = configuration
@@ -39,6 +42,7 @@ public struct WebContainer: UIViewRepresentable {
         self.navigationCommand = navigationCommand
         self.generation = generation
         self.audioSession = audioSession
+        self.onScrollActivity = onScrollActivity
         self.onStateChange = onStateChange
     }
 
@@ -53,6 +57,7 @@ public struct WebContainer: UIViewRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         context.coordinator.attach(webView)
+        context.coordinator.observeScroll(webView, reporting: onScrollActivity)
         // Sin una sesión de audio activa, iOS pausa el reproductor al minimizar.
         audioSession?.configureIfNeeded()
         context.coordinator.observeLifecycle(audioSession: audioSession)
@@ -97,8 +102,10 @@ public struct WebContainer: UIViewRepresentable {
         /// Bloqueos de anuncios contados en esta sesión: cortes en la política y popups.
         /// Sirve para ver que el bloqueador trabaja aunque el sitio no muestre nada.
         public var adBlockCount: Int
+        /// Hosts bloqueados con su número de cortes, para cazar patrones de anuncios.
+        public var blockedAdHosts: [String: Int] = [:]
 
-        public static let idle = WebContainerState(isLoading: false, canGoBack: false, canGoForward: false, url: nil, estimatedProgress: 0, lastError: nil, contentRuleCount: 0, adBlockCount: 0)
+        public static let idle = WebContainerState(isLoading: false, canGoBack: false, canGoForward: false, url: nil, estimatedProgress: 0, lastError: nil, contentRuleCount: 0, adBlockCount: 0, blockedAdHosts: [:])
     }
 
     // MARK: - Coordinator
@@ -186,10 +193,24 @@ public struct WebContainer: UIViewRepresentable {
             return config
         }
 
+        /// Hosts únicos bloqueados en esta sesión, para cazar patrones de anuncios.
+        private var blockedAdHosts: [String: Int] = [:]
+
         /// Registra un bloqueo de publicidad. No genera error de usuario: es lo esperado.
+        ///
+        /// El registro guarda el host y el prefijo de su primer componente (`tpc` en
+        /// `tpc.googlesyndication.com`) y lo lista en Diagnóstico: así se ve qué patrón
+        /// usan las llamadas de anuncios y se pueden añadir reglas con evidencia, no a ojo.
         private func noteAdBlocked(host: String, kind: String) {
             state.adBlockCount += 1
-            diagnostics.log(.navigation, "anuncio bloqueado (\(kind)): \(host)")
+            blockedAdHosts[host, default: 0] += 1
+            state.blockedAdHosts = blockedAdHosts
+            let prefix = host.split(separator: ".").first.map(String.init) ?? host
+            let total = blockedAdHosts.count
+            diagnostics.log(
+                .navigation,
+                "anuncio bloqueado (\(kind)) · host=\(host) · prefijo=\(prefix) · distintos=\(total)"
+            )
         }
 
         // MARK: Bloqueo de anuncios (solo youtube.com)
@@ -428,6 +449,30 @@ public struct WebContainer: UIViewRepresentable {
             }
         }
 
+        // MARK: Desplazamiento (para apartar los controles flotantes)
+
+        private var scrollIdle: DispatchWorkItem?
+
+        /// Avisa "desplazando" mientras el usuario mueve la página y "quieto" al parar.
+        /// Se usa para apartar la barra y devolverla sola: no hace falta tocar nada.
+        func observeScroll(_ webView: WKWebView, reporting: (@Sendable (Bool) -> Void)?) {
+            guard let reporting else { return }
+            scrollReporting = reporting
+            webView.scrollView.delegate = self
+        }
+
+        private var scrollReporting: (@Sendable (Bool) -> Void)?
+
+        /// Marca actividad de scroll y programa el aviso de "quieto" tras 0.45 s sin mover.
+        private func noteScrollActivity() {
+            guard let reporting = scrollReporting else { return }
+            reporting(true)
+            scrollIdle?.cancel()
+            let item = DispatchWorkItem { reporting(false) }
+            scrollIdle = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: item)
+        }
+
         // MARK: Ciclo de vida y audio en segundo plano
 
         /// `true` si había audio sonando cuando la app se fue a segundo plano.
@@ -581,5 +626,17 @@ final class ScriptMessageHandler: NSObject, WKScriptMessageHandler {
     init(_ handler: @escaping (WKScriptMessage) -> Void) { self.handler = handler }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         handler(message)
+    }
+}
+
+// El contenedor ya es delegado de navegación; aquí se suma el de scroll del `scrollView`.
+// Se separa en una extensión para no mezclar el ciclo de WebKit con el de UIKit.
+extension WebContainer.Coordinator: UIScrollViewDelegate {
+    public func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        noteScrollActivity()
+    }
+
+    public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        noteScrollActivity()
     }
 }

@@ -30,6 +30,8 @@ final class AppModel: ObservableObject {
 
     /// Comando de navegación pendiente que la barra emite y el contenedor consume.
     @Published var navigationCommand: NavigationCommand?
+    /// `true` mientras el usuario desplaza la página: la barra flotante se aparta.
+    @Published var isScrolling = false
 
     let bridge: ProviderBridge
     let diagnostics: PlaybackDiagnostics
