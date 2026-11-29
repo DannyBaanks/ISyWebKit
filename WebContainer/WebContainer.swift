@@ -94,8 +94,11 @@ public struct WebContainer: UIViewRepresentable {
         public var lastError: String?
         /// Reglas de bloqueo de anuncios que WebKit tiene aplicadas en este contenedor.
         public var contentRuleCount: Int
+        /// Bloqueos de anuncios contados en esta sesión: cortes en la política y popups.
+        /// Sirve para ver que el bloqueador trabaja aunque el sitio no muestre nada.
+        public var adBlockCount: Int
 
-        public static let idle = WebContainerState(isLoading: false, canGoBack: false, canGoForward: false, url: nil, estimatedProgress: 0, lastError: nil, contentRuleCount: 0)
+        public static let idle = WebContainerState(isLoading: false, canGoBack: false, canGoForward: false, url: nil, estimatedProgress: 0, lastError: nil, contentRuleCount: 0, adBlockCount: 0)
     }
 
     // MARK: - Coordinator
@@ -183,6 +186,12 @@ public struct WebContainer: UIViewRepresentable {
             return config
         }
 
+        /// Registra un bloqueo de publicidad. No genera error de usuario: es lo esperado.
+        private func noteAdBlocked(host: String, kind: String) {
+            state.adBlockCount += 1
+            diagnostics.log(.navigation, "anuncio bloqueado (\(kind)): \(host)")
+        }
+
         // MARK: Bloqueo de anuncios (solo youtube.com)
 
         /// Compila (o reutiliza) la lista de reglas de `ContentRules` y la instala en el
@@ -257,15 +266,24 @@ public struct WebContainer: UIViewRepresentable {
                     || navigationAction.navigationType == .other
                 if isPopup {
                     if policy.decideMainNavigation(to: url) == .block {
-                        diagnostics.log(.navigation, "popup bloqueado", url: url.absoluteString)
+                        if policy.isAdNetwork(url) {
+                            noteAdBlocked(host: url.host ?? "?", kind: "popup")
+                        } else {
+                            diagnostics.log(.navigation, "popup bloqueado", url: url.absoluteString)
+                        }
                         decisionHandler(.cancel)
                     } else {
                         decisionHandler(.allow)
                     }
                 } else {
-                    decisionHandler(policy.allowsResource(url) ? .allow : .cancel)
-                    if !policy.allowsResource(url) {
-                        diagnostics.log(.navigation, "subrecurso bloqueado", url: url.absoluteString)
+                    let allowed = policy.allowsResource(url)
+                    decisionHandler(allowed ? .allow : .cancel)
+                    if !allowed {
+                        if policy.isAdNetwork(url) {
+                            noteAdBlocked(host: url.host ?? "?", kind: "recurso")
+                        } else {
+                            diagnostics.log(.navigation, "subrecurso bloqueado", url: url.absoluteString)
+                        }
                     }
                 }
                 return
@@ -274,9 +292,17 @@ public struct WebContainer: UIViewRepresentable {
             case .allow, .allowMain:
                 decisionHandler(.allow)
             case .block:
-                diagnostics.log(.navigation, "navegación bloqueada", url: url.absoluteString)
-                bridge.reportError("navigation.blocked \(url.host ?? url.absoluteString)")
-                state.lastError = "Dominio fuera del proveedor: \(url.host ?? "?")"
+                if policy.isAdNetwork(url) {
+                    // Bloqueo intencional de publicidad: NO es un fallo y no debe mostrarse
+                    // como error. Antes salía "Dominio fuera del proveedor:
+                    // tpc.googlesyndication.com" con un botón Reintentar, que confundía:
+                    // el bloqueo funcionaba, pero parecía un fallo de la app.
+                    noteAdBlocked(host: url.host ?? "?", kind: "navegación")
+                } else {
+                    diagnostics.log(.navigation, "navegación bloqueada", url: url.absoluteString)
+                    bridge.reportError("navigation.blocked \(url.host ?? url.absoluteString)")
+                    state.lastError = "Dominio fuera del proveedor: \(url.host ?? "?")"
+                }
                 decisionHandler(.cancel)
             }
         }

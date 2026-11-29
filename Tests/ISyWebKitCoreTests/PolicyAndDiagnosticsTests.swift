@@ -157,6 +157,26 @@ final class AdNetworkBlockingTests: XCTestCase {
     }
 
     /// Lo que el reproductor necesita no se rompe al cortar anuncios.
+    /// Dominios reales observados en dispositivo dentro de YouTube Music (captura 2026-11-29).
+    func testRealAdHostsSeenInDeviceAreBlocked() {
+        for host in ["tpc.googlesyndication.com", "tc.googlesyndication.com",
+                     "pagead2.googlesyndication.com", "securepubads.g.doubleclick.net"] {
+            XCTAssertTrue(policy.isAdNetwork(url("https://\(host)/x")), "debe reconocer \(host)")
+            XCTAssertEqual(policy.decideMainNavigation(to: url("https://\(host)/x")), .block)
+            XCTAssertFalse(policy.allowsResource(url("https://\(host)/x")))
+        }
+    }
+
+    /// Un anuncio bloqueado es intencional: no debe presentarse como error del proveedor.
+    /// Este test documenta la clasificación que usa el contenedor para decidir el mensaje.
+    func testBlockedAdsAreClassifiedAsIntentionalNotAsProviderError() {
+        let ad = url("https://tpc.googlesyndication.com/x")
+        XCTAssertTrue(policy.isAdNetwork(ad), "el contenedor lo trata como bloqueo intencional")
+        let foreign = url("https://example.com/y")
+        XCTAssertFalse(policy.isAdNetwork(foreign), "un dominio ajeno sí es error de navegación")
+        XCTAssertEqual(policy.decideMainNavigation(to: foreign), .block)
+    }
+
     func testPlaybackDependenciesStillAllowed() {
         for s in [
             "https://music.youtube.com/",
