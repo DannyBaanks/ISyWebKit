@@ -54,9 +54,12 @@ public struct NavigationPolicy: Sendable {
         ],
         mainHostSuffixes: [],
         resourceHostSuffixes: [
+            // Solo lo que el reproductor necesita para funcionar: estáticos, portadas, API
+            // y el propio stream. Las redes de anuncios y rastreo NO están aquí: se cortan
+            // en la política, no solo con CSS. Sin esto, un popup a
+            // `tc.googlesyndication.com` pasaba porque los popups se juzgaban como recurso.
             "google.com", "googleusercontent.com", "gstatic.com", "googleapis.com", "ytimg.com",
-            "youtube.com", "ggpht.com", "googlevideo.com", "youtubekids.com", "google-analytics.com",
-            "doubleclick.net", "googlesyndication.com", "googletagmanager.com", "crashlytics.com",
+            "youtube.com", "ggpht.com", "googlevideo.com", "youtubekids.com",
         ]
     )
 
@@ -68,6 +71,25 @@ public struct NavigationPolicy: Sendable {
         "accounts.google.com.mx",
         "accounts.youtube.com",
     ]
+
+    /// Redes de anuncios y rastreo que se cortan siempre: nunca son navegación principal
+    /// ni subrecurso permitido. Es la lista que Danny pidió "bloquear las llamadas".
+    public static let adNetworkSuffixes: Set<String> = [
+        "googlesyndication.com",
+        "doubleclick.net",
+        "googleadservices.com",
+        "googletagservices.com",
+        "google-analytics.com",
+        "googletagmanager.com",
+        "moatads.com",
+        "crashlytics.com",
+    ]
+
+    /// `true` si la URL pertenece a una red de anuncios o rastreo.
+    public func isAdNetwork(_ url: URL) -> Bool {
+        guard let host = host(of: url) else { return false }
+        return Self.adNetworkSuffixes.contains { matches(host, suffix: $0) }
+    }
 
     /// `true` si la URL es parte del flujo de autenticación de Google.
     public func isGoogleSignIn(_ url: URL) -> Bool {
@@ -85,6 +107,8 @@ public struct NavigationPolicy: Sendable {
 
     /// Navegación principal (lo que el usuario ve como página).
     public func decideMainNavigation(to url: URL) -> NavigationDecision {
+        // Una red de anuncios nunca es navegación principal, ni siquiera como popup.
+        if isAdNetwork(url) { return .block }
         guard let scheme = url.scheme?.lowercased() else { return .block }
         guard scheme == "https" || scheme == "about" else { return .block }
         guard scheme == "https" else { return .allow }
@@ -96,6 +120,8 @@ public struct NavigationPolicy: Sendable {
 
     /// Subrecurso cargado por la página ya permitida.
     public func allowsResource(_ url: URL) -> Bool {
+        // Corte explícito: aunque un sufijo amplio lo cubriera, una red de anuncios no pasa.
+        if isAdNetwork(url) { return false }
         guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "wss",
               let host = host(of: url) else { return false }
         if mainHosts.contains(host) || mainHostSuffixes.contains(where: { matches(host, suffix: $0) }) {

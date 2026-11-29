@@ -248,11 +248,25 @@ public struct WebContainer: UIViewRepresentable {
             guard let url = navigationAction.request.url else {
                 decisionHandler(.cancel); return
             }
-            // Subrecursos (imágenes, XHR, fuentes) se juzgan con la política de recursos.
+            // `targetFrame == nil` significa ventana nueva (popup) o subrecurso sin frame.
+            // Ojo: antes se juzgaba solo con `allowsResource`, y eso dejaba pasar popups a
+            // redes de anuncios (`tc.googlesyndication.com`) porque estaban en la lista de
+            // subrecursos. Un popup solo se abre si es navegación principal legítima.
             if navigationAction.targetFrame == nil {
-                decisionHandler(policy.allowsResource(url) ? .allow : .cancel)
-                if !policy.allowsResource(url) {
-                    diagnostics.log(.navigation, "subrecurso bloqueado", url: url.absoluteString)
+                let isPopup = navigationAction.navigationType == .linkActivated
+                    || navigationAction.navigationType == .other
+                if isPopup {
+                    if policy.decideMainNavigation(to: url) == .block {
+                        diagnostics.log(.navigation, "popup bloqueado", url: url.absoluteString)
+                        decisionHandler(.cancel)
+                    } else {
+                        decisionHandler(.allow)
+                    }
+                } else {
+                    decisionHandler(policy.allowsResource(url) ? .allow : .cancel)
+                    if !policy.allowsResource(url) {
+                        diagnostics.log(.navigation, "subrecurso bloqueado", url: url.absoluteString)
+                    }
                 }
                 return
             }
@@ -412,6 +426,9 @@ public struct WebContainer: UIViewRepresentable {
                 self.probePlayback { probe in
                     Task { @MainActor in
                         self.wasPlayingWhenLeaving = audioSession.willResignActive(probe: probe)
+                        // Se arma SOLO si había audio: el guardián devuelve el play que YouTube
+                        // Music se quita a sí mismo al detectar que la página quedó oculta.
+                        self.setBackgroundGuard(armed: self.wasPlayingWhenLeaving)
                     }
                 }
             }
@@ -424,6 +441,9 @@ public struct WebContainer: UIViewRepresentable {
                 guard let self else { return }
                 Task { @MainActor in
                     let shouldResume = audioSession.didBecomeActive(wasPlaying: self.wasPlayingWhenLeaving)
+                    // En primer plano manda el usuario: se desarma el guardián para que pausar
+                    // funcione normal.
+                    self.setBackgroundGuard(armed: false)
                     guard shouldResume else { return }
                     self.resumePlayback()
                 }
@@ -448,6 +468,19 @@ public struct WebContainer: UIViewRepresentable {
                     isPlaying: object["isPlaying"] ?? false,
                     hasPlayer: object["hasPlayer"] ?? false
                 ))
+            }
+        }
+
+        /// Arma o desarma el guardián de reproducción en segundo plano.
+        private func setBackgroundGuard(armed: Bool) {
+            guard let webView else { return }
+            webView.evaluateJavaScript(AudioProbeScript.backgroundGuard(armed: armed)) { [weak self] result, error in
+                guard let self else { return }
+                if let error {
+                    self.diagnostics.log(.app, "guardián de audio falló: \(error.localizedDescription)")
+                    return
+                }
+                self.diagnostics.log(.app, "guardián de audio → \(result as? String ?? "?")")
             }
         }
 

@@ -69,3 +69,49 @@ final class AudioSessionPlanTests: XCTestCase {
         }
     }
 }
+
+/// Guardián de segundo plano: devuelve el play que el sitio se quita al ocultarse,
+/// pero SOLO mientras está armado.
+final class BackgroundGuardTests: XCTestCase {
+
+    func testGuardIsDisarmedByDefaultWhenAsked() {
+        let armed = AudioProbeScript.backgroundGuard(armed: true)
+        let off = AudioProbeScript.backgroundGuard(armed: false)
+        XCTAssertTrue(armed.contains("armed: true"))
+        XCTAssertTrue(off.contains("armed: false"))
+    }
+
+    /// Desarmado no debe reanudar: si el usuario pausa en primer plano, se respeta.
+    func testDisarmedGuardDoesNotResume() {
+        let script = AudioProbeScript.backgroundGuard(armed: false)
+        // La comprobación existe en el script y depende de `guard.armed`.
+        XCTAssertTrue(script.contains("if (!guard.armed || n.ended) { return; }"))
+        XCTAssertTrue(script.contains("armed: false"))
+    }
+
+    func testGuardListensToPauseAndVisibilityChanges() {
+        let script = AudioProbeScript.backgroundGuard(armed: true)
+        XCTAssertTrue(script.contains("addEventListener('pause'"))
+        XCTAssertTrue(script.contains("addEventListener('visibilitychange'"))
+    }
+
+    /// El guardián no simula toques ni pulsa botones del sitio: solo llama play().
+    func testGuardDoesNotSimulateTapsOrClickSiteControls() {
+        let script = AudioProbeScript.backgroundGuard(armed: true)
+        XCTAssertTrue(script.contains(".play()"))
+        XCTAssertFalse(script.contains(".click()"), "no debe pulsar controles")
+        XCTAssertFalse(script.contains("dispatchEvent(new MouseEvent"))
+        XCTAssertFalse(script.contains("TouchEvent"))
+    }
+
+    /// Es idempotente: se puede llamar en cada transición sin apilar listeners.
+    func testGuardIsIdempotent() {
+        let script = AudioProbeScript.backgroundGuard(armed: true)
+        XCTAssertTrue(script.contains("if (window.__isywebkitGuard)"))
+    }
+
+    func testGuardNeverResumesFinishedTrack() {
+        let script = AudioProbeScript.backgroundGuard(armed: true)
+        XCTAssertTrue(script.contains("n.ended"), "no debe reanudar algo terminado")
+    }
+}

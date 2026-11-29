@@ -71,6 +71,54 @@ public enum AudioProbeScript {
     })();
     """
 
+    /// Guardián de reproducción en segundo plano.
+    ///
+    /// Por qué hace falta: YouTube Music pausa su propio reproductor cuando detecta que la
+    /// página ya no es visible (`visibilitychange`). Con `UIBackgroundModes:audio` y la sesión
+    /// `.playback` el sistema deja sonar, pero el sitio se pausa solo: por eso había que bajar
+    /// el Centro de Control y pulsar play a mano.
+    ///
+    /// El guardián no simula toques ni pulsa controles del sitio. Escucha el evento `pause`
+    /// del elemento de medios y, **solo mientras está armado** (app minimizada con audio
+    /// sonando), vuelve a llamar `play()` sobre ese mismo elemento. Desarmado no hace nada,
+    /// así que pausar en primer plano sigue funcionando normal.
+    public static func backgroundGuard(armed: Bool) -> String {
+        let flag = armed ? "true" : "false"
+        return """
+        (function() {
+          try {
+            if (window.__isywebkitGuard) {
+              window.__isywebkitGuard.armed = \(flag);
+              return JSON.stringify({ armed: \(flag), installed: true });
+            }
+            var guard = { armed: \(flag) };
+            window.__isywebkitGuard = guard;
+            function media() {
+              return Array.prototype.slice.call(document.querySelectorAll('video, audio'));
+            }
+            function resumeIfArmed(n) {
+              if (!guard.armed || n.ended) { return; }
+              var p = n.play();
+              if (p && typeof p.catch === 'function') { p.catch(function() {}); }
+            }
+            document.addEventListener('pause', function(e) {
+              var n = e.target;
+              if (!n || (n.tagName !== 'VIDEO' && n.tagName !== 'AUDIO')) { return; }
+              // Un tick de margen: deja que el sitio termine de pausar antes de reanudar.
+              setTimeout(function() { resumeIfArmed(n); }, 250);
+            }, true);
+            document.addEventListener('visibilitychange', function() {
+              if (!guard.armed || document.hidden) { return; }
+              media().forEach(resumeIfArmed);
+            });
+            return JSON.stringify({ armed: guard.armed, installed: true });
+          } catch (e) {
+            return JSON.stringify({ armed: false, error: true });
+          }
+        })();
+        """
+    }
+
     /// Reanuda solo el elemento que ya estaba reproduciendo. No pulsa botones del sitio,
     /// no elige canción, no cambia de pista: continua lo mismo que sonaba.
     public static let resume = """

@@ -115,3 +115,60 @@ final class PolicyAndDiagnosticsTests: XCTestCase {
         XCTAssertNoThrow(try JSONSerialization.jsonObject(with: data))
     }
 }
+
+/// Regresión del agujero encontrado en dispositivo (2026-11-29): el popup a
+/// `tc.googlesyndication.com` se abría porque los popups se juzgaban con
+/// `allowsResource`, y esa lista incluía las redes de anuncios.
+final class AdNetworkBlockingTests: XCTestCase {
+    private let policy = NavigationPolicy.v0
+    private func url(_ s: String) -> URL { URL(string: s)! }
+
+    func testAdNetworksAreNeverMainNavigation() {
+        for s in [
+            "https://tc.googlesyndication.com/pagead/js/x.js",
+            "https://googleads.g.doubleclick.net/pagead/id",
+            "https://www.googleadservices.com/pagead/conversion",
+            "https://www.googletagservices.com/tag/js/gpt.js",
+            "https://www.google-analytics.com/collect",
+            "https://www.googletagmanager.com/gtm.js",
+            "https://x.moatads.com/e",
+        ] {
+            XCTAssertEqual(policy.decideMainNavigation(to: url(s)), .block, "no debe navegar a \(s)")
+            XCTAssertTrue(policy.isExternal(url(s)))
+        }
+    }
+
+    func testAdNetworksAreNeverResources() {
+        for s in [
+            "https://tc.googlesyndication.com/pagead/js/x.js",
+            "https://securepubads.g.doubleclick.net/tag/js/gpt.js",
+            "https://www.googleadservices.com/pagead/conversion",
+        ] {
+            XCTAssertFalse(policy.allowsResource(url(s)), "no debe cargar \(s)")
+        }
+    }
+
+    func testAdNetworkDetectionIsExactNotSubstringFooled() {
+        // El parecido no basta: un host que solo lo contiene no es la red de anuncios.
+        XCTAssertFalse(policy.isAdNetwork(url("https://googlesyndication.com.evil.io/x")))
+        XCTAssertFalse(policy.isAdNetwork(url("https://notdoubleclick.net/x")))
+        XCTAssertTrue(policy.isAdNetwork(url("https://tc.googlesyndication.com/x")))
+        XCTAssertTrue(policy.isAdNetwork(url("https://googlesyndication.com/x")))
+    }
+
+    /// Lo que el reproductor necesita no se rompe al cortar anuncios.
+    func testPlaybackDependenciesStillAllowed() {
+        for s in [
+            "https://music.youtube.com/",
+            "https://rr1---sn-xyz.googlevideo.com/videoplayback",
+            "https://i.ytimg.com/vi/abc/hq.jpg",
+            "https://lh3.googleusercontent.com/x",
+            "https://www.googleapis.com/youtube/v3/videos",
+            "https://fonts.gstatic.com/x.woff2",
+        ] {
+            XCTAssertTrue(policy.allowsResource(url(s)), "debe seguir permitido: \(s)")
+        }
+        XCTAssertEqual(policy.decideMainNavigation(to: url("https://music.youtube.com/watch?v=x")), .allowMain)
+        XCTAssertEqual(policy.decideMainNavigation(to: url("https://accounts.google.com/ServiceLogin")), .allowMain)
+    }
+}
