@@ -1,6 +1,6 @@
 # Evidencia de compilación — ISyWebKit V0
 
-Generado: 2026-11-29T02:53:52Z
+Generado (actualizado al commit final): 2026-11-29T02:53:52Z
 
 ## Entorno
 ```
@@ -32,35 +32,13 @@ affa70eab06cf1d3c5f60924761ddfca7738d354844c94f99f7b6417ffd68997  /home/danny/De
 
 ISyWebKit: Mach-O 64-bit arm64 executable, flags:<NOUNDEFS|DYLDLINK|TWOLEVEL|PIE>
 
-Frameworks del sistema enlazados (LC_LOAD_DYLIB):
-/System/Library/Frameworks/Combine.framework/Combine
-/System/Library/Frameworks/Foundation.framework/Foundation
-/System/Library/Frameworks/SwiftUICore.framework/SwiftUICore
-/System/Library/Frameworks/SwiftUI.framework/SwiftUI
-/System/Library/Frameworks/UIKit.framework/UIKit
-/System/Library/Frameworks/WebKit.framework/WebKit
-/usr/lib/dyld
-/usr/lib/libobjc.A.dylib
-/usr/lib/libSystem.B.dylib
-/usr/lib/swift
-/usr/lib/swift/libswift_Concurrency.dylib
-/usr/lib/swift/libswiftCoreAudio.dylib
-/usr/lib/swift/libswiftCore.dylib
-/usr/lib/swift/libswiftCoreFoundation.dylib
-/usr/lib/swift/libswiftCoreImage.dylib
-/usr/lib/swift/libswiftCoreLocation.dylib
-/usr/lib/swift/libswiftDarwin.dylib
-/usr/lib/swift/libswiftDispatch.dylib
-/usr/lib/swift/libswiftMetal.dylib
-/usr/lib/swift/libswiftObjectiveC.dylib
-/usr/lib/swift/libswiftos.dylib
-/usr/lib/swift/libswiftOSLog.dylib
-/usr/lib/swift/libswiftQuartzCore.dylib
-/usr/lib/swift/libswiftsimd.dylib
-/usr/lib/swift/libswiftSpatial.dylib
-/usr/lib/swift/libswiftUIKit.dylib
-/usr/lib/swift/libswiftUniformTypeIdentifiers.dylib
-/usr/lib/swift/libswiftXPC.dylib
+Frameworks del sistema enlazados (LC_LOAD_DYLIB, sin dependencias de terceros):
+  Foundation.framework/Foundation
+  Combine.framework/Combine
+  WebKit.framework/WebKit
+  UIKit.framework/UIKit
+  SwiftUI.framework/SwiftUI · SwiftUICore.framework/SwiftUICore
+  + libswift_* del runtime (Concurrency, CoreAudio, Metal, …)
 ```
 
 ## NO demostrado

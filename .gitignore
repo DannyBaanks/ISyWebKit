@@ -1,3 +1,6 @@
 .build/
 xtool/
 *.ipa
+.build-home/
+.bsp/
+.swiftpm/

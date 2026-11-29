@@ -1,10 +1,10 @@
 Building for production...
-[3 / 4] ISyWebKit-App-product
+[3 / 3] ISyWebKit-App-product
 [4 / 4] ISyWebKit-App-product
-Build complete! (1.07 secs)
+Build complete! (1.11 secs)
 Planning...
 Packaging...
 Wrote to /home/danny/Development/ISyCo Git/ISyWebKit/xtool/ISyWebKit.ipa
 Info.plist: dev.isyco.isywebkit 0.1.0
 IPA: /home/danny/Development/ISyCo Git/ISyWebKit/.build/ISyWebKit-unsigned.ipa
-affa70eab06cf1d3c5f60924761ddfca7738d354844c94f99f7b6417ffd68997  /home/danny/Development/ISyCo Git/ISyWebKit/.build/ISyWebKit-unsigned.ipa
+277a00fcff078deb7f28dc6d382eca0e26beb84fecdaf4761be2cf1d3a5a7775  /home/danny/Development/ISyCo Git/ISyWebKit/.build/ISyWebKit-unsigned.ipa

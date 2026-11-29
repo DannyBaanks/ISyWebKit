@@ -25,7 +25,7 @@ struct ContentView: View {
                         .padding(.horizontal)
                 }
                 if let error = model.webState.lastError {
-                    ErrorBanner(message: error, onRetry: { /* la vista web conserva la última página */ })
+                    ErrorBanner(message: error) { model.navigationCommand = .reload }
                 }
                 ToolbarView()
             }
