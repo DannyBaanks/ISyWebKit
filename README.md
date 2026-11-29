@@ -10,7 +10,7 @@ metadatos que la página publica, a través de un contrato JSON independiente de
 
 | Fase | Estado | Evidencia |
 |---|---|---|
-| A — Micronavegador funcional | Código completo; compilado para iOS; **sin ejecutar en dispositivo** | `Evidence/build/` |
+| A — Micronavegador funcional | Código completo (con bloqueador de anuncios solo-YouTube); compilado para iOS; **sin ejecutar en dispositivo** | `Evidence/build/` |
 | B — Paridad observable con Safari | **PENDIENTE** (plantilla y protocolo listos) | `Evidence/parity-matrix.md` |
 | C — Parser de metadatos | Implementado y probado con fixtures sintéticos; **sin validar contra el sitio real** | `swift test` |
 | D — Contrato de integración | Implementado; exportación JSON local en la vista Diagnóstico | `Evidence/contract-examples/` |
@@ -28,7 +28,7 @@ ISyWebKit/
 ├── App/                 # Ejecutable iOS: SwiftUI (AppModel, ContentView, DiagnosticsView)
 │   └── WebContainer.swift -> ../WebContainer/WebContainer.swift (symlink, ver abajo)
 ├── WebContainer/        # WKWebView + delegados de navegación + observación de la página (iOS)
-├── Browser/             # BrowserConfiguration, NavigationPolicy (puros, en Core)
+├── Browser/             # BrowserConfiguration, NavigationPolicy, ContentRules (puros, en Core)
 ├── Metadata/            # TrackMetadata, MetadataExtractor, PageScript (puros, en Core)
 ├── Bridge/              # ProviderBridge, ProviderEvent (contrato music-provider.v1)
 ├── Diagnostics/         # PlaybackDiagnostics (registro e hitos)
@@ -105,6 +105,30 @@ detecte como "campo perdido" y no como fallo total.
 Swift valida lo recibido: un `videoId` que no cumple el formato de YouTube se descarta, una
 URL de portada inválada se descarta, un estado no reconocido es `unknown`. Nunca se inventa
 información.
+
+### Bloqueo de anuncios — solo YouTube
+
+ISyWebKit incluye un bloqueador **acotado a YouTube** (YouTube Music incluido), construido con
+el mecanismo público de WebKit `WKContentRuleListStore`: reglas declarativas que WebKit compila
+y cachea. Nada global: **todas** las reglas llevan `if-domain: ["*youtube.com"]`, así que solo
+se aplican cuando el documento cargado es de `youtube.com` o un subdominio; en cualquier otro
+sitio el contenedor se comporta como si no hubiera bloqueador.
+
+- **Cosmética**: oculta banners, overlays del reproductor, slots de anuncios y la barra
+  promo de Premium (`#masthead-ad`, `.ytp-ad-module`, `ytd-ad-slot-renderer`,
+  `ytmusic-mealbar-promo-renderer`, …).
+- **Red**: bloquea peticiones a `doubleclick.net`, `googlesyndication.com`,
+  `googleadservices.com`, `googletagservices.com`, `moatads.com` y a las rutas de anuncios de
+  youtube.com (`/pagead`, `/api/stats/ads`, `/ptracking`, `/get_midroll_`).
+- **Nunca toca** el stream (`googlevideo.com`), las miniaturas (`ytimg.com`), los recursos
+  estáticos (`gstatic.com`, `googleapis.com`) ni la API del reproductor (`youtubei`). Los tests
+  lo garantizan (`ContentRulesTests`).
+
+Límite honesto: los anuncios *in-stream* insertados por el servidor dentro del propio vídeo no
+se eliminan con reglas declarativas; hacerlo requeriría parchear el reproductor con scripts,
+que es frágil y es lo que dispara el aviso anti-bloqueadores de YouTube. V0 no lo hace. Si
+YouTube muestra ese aviso, el bloqueador se **desactiva desde Diagnóstico** (interruptor
+"Bloquear anuncios de YouTube") y la reproducción vuelve a funcionar.
 
 ### Sin polling continuo
 

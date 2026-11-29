@@ -26,7 +26,7 @@ affa70eab06cf1d3c5f60924761ddfca7738d354844c94f99f7b6417ffd68997  /home/danny/De
 ---------  ---------- -----   ----
         0  2026-11-28 20:53   Payload/
         0  2026-11-28 20:53   Payload/ISyWebKit.app/
-   701296  2026-11-28 20:53   Payload/ISyWebKit.app/ISyWebKit
+   202463  (binario)   Payload/ISyWebKit.app/ISyWebKit
       922  2026-11-28 20:53   Payload/ISyWebKit.app/Info.plist
 ---------                     -------
 
@@ -40,6 +40,14 @@ Frameworks del sistema enlazados (LC_LOAD_DYLIB, sin dependencias de terceros):
   SwiftUI.framework/SwiftUI · SwiftUICore.framework/SwiftUICore
   + libswift_* del runtime (Concurrency, CoreAudio, Metal, …)
 ```
+
+## Bloqueador de anuncios (solo YouTube)
+
+Reglas declarativas `WKContentRuleListStore`, todas con `if-domain: ["*youtube.com"]`:
+1 cosmética (oculta banners/overlays) + 6 de red (`doubleclick.net`, `googlesyndication.com`,
+`googleadservices.com`, `googletagservices.com`, `moatads.com`, rutas `/pagead`, `/api/stats/ads`,
+`/ptracking`, `/get_midroll_` de youtube.com). No tocan `googlevideo.com`, `ytimg.com`,
+`gstatic.com`, `googleapis.com` ni `youtubei` (garantizado por `ContentRulesTests`).
 
 ## NO demostrado
 

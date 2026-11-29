@@ -68,6 +68,13 @@ final class AppModel: ObservableObject {
     }
 
     /// Exporta el contrato y el registro de diagnóstico a un archivo JSON en el contenedor de la app.
+    /// Activa o desactiva el bloqueo de anuncios de YouTube (solo youtube.com).
+    func toggleAdBlocking() {
+        configuration.blockYouTubeAds.toggle()
+        generation += 1
+        diagnostics.log(.app, "bloqueo de anuncios de YouTube: \(configuration.blockYouTubeAds ? "activado" : "desactivado")")
+    }
+
     func exportJSON() -> URL? {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .prettyPrinted]

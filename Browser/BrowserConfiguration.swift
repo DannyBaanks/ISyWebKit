@@ -37,6 +37,10 @@ public struct BrowserConfiguration: Equatable, Sendable, Codable {
     public var navigationTimeoutSeconds: Int
     /// Habilita el menú de inspección (solo en builds de diagnóstico).
     public var developerExtrasEnabled: Bool
+    /// Bloquea anuncios de YouTube con reglas declarativas de WebKit acotadas a youtube.com
+    /// (`ContentRules`). No afecta a ningún otro dominio. Activado por defecto; se puede
+    /// desactivar desde Diagnóstico si YouTube muestra el aviso anti-bloqueadores.
+    public var blockYouTubeAds: Bool
 
     public init(
         contentMode: SiteContentMode = .desktop,
@@ -45,7 +49,8 @@ public struct BrowserConfiguration: Equatable, Sendable, Codable {
         allowsInlineMediaPlayback: Bool = true,
         allowsAutoplay: Bool = true,
         navigationTimeoutSeconds: Int = 45,
-        developerExtrasEnabled: Bool = false
+        developerExtrasEnabled: Bool = false,
+        blockYouTubeAds: Bool = true
     ) {
         self.contentMode = contentMode
         self.dataStoreIdentifier = dataStoreIdentifier
@@ -54,6 +59,7 @@ public struct BrowserConfiguration: Equatable, Sendable, Codable {
         self.allowsAutoplay = allowsAutoplay
         self.navigationTimeoutSeconds = navigationTimeoutSeconds
         self.developerExtrasEnabled = developerExtrasEnabled
+        self.blockYouTubeAds = blockYouTubeAds
     }
 
     /// User-Agent que se presenta al proveedor. Se declara como Safari iOS porque **es** un

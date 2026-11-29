@@ -78,8 +78,10 @@ public struct WebContainer: UIViewRepresentable {
         public var url: URL?
         public var estimatedProgress: Double
         public var lastError: String?
+        /// Reglas de bloqueo de anuncios que WebKit tiene aplicadas en este contenedor.
+        public var contentRuleCount: Int
 
-        public static let idle = WebContainerState(isLoading: false, canGoBack: false, canGoForward: false, url: nil, estimatedProgress: 0, lastError: nil)
+        public static let idle = WebContainerState(isLoading: false, canGoBack: false, canGoForward: false, url: nil, estimatedProgress: 0, lastError: nil, contentRuleCount: 0)
     }
 
     // MARK: - Coordinator
@@ -160,7 +162,49 @@ public struct WebContainer: UIViewRepresentable {
                 forMainFrameOnly: true
             )
             config.userContentController.addUserScript(observerScript)
+            installContentRules(into: config.userContentController)
             return config
+        }
+
+        // MARK: Bloqueo de anuncios (solo youtube.com)
+
+        /// Compila (o reutiliza) la lista de reglas de `ContentRules` y la instala en el
+        /// controlador de contenido. Es el mecanismo público de WebKit (`WKContentRuleListStore`);
+        /// la lista se cachea por identificador entre ejecuciones.
+        private func installContentRules(into controller: WKUserContentController) {
+            guard configuration.blockYouTubeAds else {
+                diagnostics.log(.page, "bloqueo de anuncios: desactivado")
+                return
+            }
+            guard let store = WKContentRuleListStore.default() else {
+                diagnostics.log(.page, "bloqueo de anuncios: WKContentRuleListStore no disponible")
+                return
+            }
+            guard let json = (try? ContentRules.jsonData()).flatMap({ String(data: $0, encoding: .utf8) }) else {
+                diagnostics.log(.page, "bloqueo de anuncios: no se pudieron serializar las reglas")
+                return
+            }
+            let identifier = ContentRules.youtubeAdsIdentifier
+            let ruleCount = ContentRules.youtubeAds.count
+            let install: @Sendable (WKContentRuleList?) -> Void = { [weak self] list in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    if let list { controller.add(list) }
+                    self.state.contentRuleCount = list == nil ? 0 : ruleCount
+                    if list == nil {
+                        self.diagnostics.log(.page, "bloqueo de anuncios: no se pudo compilar la lista")
+                    } else {
+                        self.diagnostics.log(.page, "bloqueo de anuncios activo: \(ruleCount) reglas, solo youtube.com")
+                    }
+                }
+            }
+            store.lookUpContentRuleList(forIdentifier: identifier) { [weak self] cached, _ in
+                if let cached { install(cached); return }
+                store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json) { list, error in
+                    if let error { self?.diagnostics.log(.page, "compilacion de reglas fallo: \(error.localizedDescription)") }
+                    install(list)
+                }
+            }
         }
 
         // MARK: Navegación

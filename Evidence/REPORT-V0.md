@@ -9,7 +9,7 @@ Sin macOS, sin Xcode, sin Apple ID en xtool, sin iPhone conectado durante el des
 |---|---|---|
 | A — Micronavegador funcional | Código completo y **compilado para ios-arm64** (IPA verificado). Sin ejecutar en dispositivo. | Compilación: DEMONSTRATED · Ejecución: NOT_DEMONSTRATED |
 | B — Paridad Safari/WKWebView | Matriz y protocolo listos (`Evidence/parity-matrix.md`). Sin datos. | NOT_DEMONSTRATED |
-| C — Parser de metadatos | Implementado con degradación por selectores; **26/26 pruebas con fixtures sintéticos**. Sin validar contra el sitio real. | Lógica: DEMONSTRATED (fixtures) · Sitio real: NOT_DEMONSTRATED |
+| C — Parser de metadatos | Implementado con degradación por selectores; **33/33 pruebas (parser, contrato, política y bloqueador) con fixtures sintéticos**. Sin validar contra el sitio real. | Lógica: DEMONSTRATED (fixtures) · Sitio real: NOT_DEMONSTRATED |
 | D — Contrato de integración | `music-provider.v1` implementado, serializa `null` explícito, exportación JSON local en la app. | DEMONSTRATED (unitario) |
 | E — Rendimiento | Instrumentación de hitos y registro; sin medición en dispositivo. | NOT_DEMONSTRATED |
 
@@ -26,12 +26,15 @@ que la Fase B debe medir: cuánto del comportamiento de Safari se reproduce en W
 - **`ISyWebKit`** (iOS): `WebContainer` (`WKWebView`, delegados de navegación, persistencia
   de sesión, timeout, observación del DOM sin polling), `ISyWebKitApp`, `ContentView`,
   `DiagnosticsView`.
+- **Bloqueador de anuncios solo-YouTube** (`Browser/ContentRules.swift`): reglas declarativas
+  de WebKit con `if-domain: *youtube.com`; cosmética + red, sin tocar el stream ni la API del
+  reproductor (garantizado por tests). Interruptor en Diagnóstico.
 - **Build**: `Package.swift` (dos layouts según `ISY_WEBKIT_IOS`), `xtool.yml`, `Info.plist`,
   `scripts/build-ipa.sh`.
 - **Evidencia**: `Evidence/build/README.md` (log + SHA-256 + frameworks enlazados),
   `Evidence/parity-matrix.md`, `Evidence/contract-examples/`.
 
-Tamaño: 2 módulos, ~1 100 líneas de Swift, 26 pruebas, 0 dependencias de terceros. El binario
+Tamaño: 2 módulos, ~1 300 líneas de Swift, 33 pruebas, 0 dependencias de terceros. El binario
 enlaza solo Foundation, Combine, WebKit, UIKit y SwiftUI.
 
 ## 3. Decisiones técnicas relevantes
@@ -63,6 +66,9 @@ enlaza solo Foundation, Combine, WebKit, UIKit y SwiftUI.
 - **El DOM del proveedor cambia.** Los selectores actuales (`ytmusic-player-bar .title`,
   `.byline`, `#duration-text`) son los conocidos a fecha de este informe; el parser reporta
   `matchedSelectors` para detectar qué camino falló.
+- **El bloqueador de anuncios es solo-YouTube y declarativo.** No elimina anuncios in-stream
+  insertados por el servidor; no se parchea el reproductor con scripts para evitar el aviso
+  anti-bloqueadores. Eficacia real en dispositivo: **NOT_DEMONSTRATED** (falta Fase B).
 - **Sin icono de app** en el IPA (cosmético; se añade con un `Assets.xcassets` o un
   `CFBundleIcons` en el `Info.plist`).
 - **La vista "Reintentar" del banner de error** aún no está conectada a una acción (la barra

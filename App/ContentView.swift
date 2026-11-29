@@ -137,6 +137,16 @@ struct DiagnosticsView: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
+                Section("Anuncios de YouTube") {
+                    Toggle("Bloquear anuncios de YouTube", isOn: Binding(
+                        get: { model.configuration.blockYouTubeAds },
+                        set: { _ in model.toggleAdBlocking() }
+                    ))
+                    LabeledContent("Reglas aplicadas", value: model.webState.contentRuleCount > 0 ? "\(model.webState.contentRuleCount)" : "—")
+                    Text("Reglas declarativas de WebKit acotadas a *youtube.com: ocultan banners y overlays publicitarios y bloquean peticiones a servidores de anuncios de Google. No afectan a ningún otro dominio. No eliminan los anuncios insertados por el servidor dentro del vídeo. Si YouTube muestra el aviso de bloqueadores de anuncios, desactiva esta opción para recuperar la reproducción.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
                 Section("Exportar") {
                     Button {
                         if model.exportJSON() != nil { copied = true }
