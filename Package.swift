@@ -31,7 +31,8 @@ if isIOSBuild {
         // elimina. `-u` lo fuerza a sobrevivir para que el binario que se
         // envía contenga una función verificable.
         linkerSettings: [
-            .unsafeFlags(["-Xlinker", "-u", "-Xlinker", "_ip2pwa_probe"])
+            .unsafeFlags(["-Xlinker", "-u", "-Xlinker", "_ip2pwa_probe",
+                          "-Xlinker", "-u", "-Xlinker", "_ip2pwa_fold"])
         ]
     ))
 } else {

@@ -36,3 +36,19 @@ public func ip2pwa_probe(_ a: Int64, _ b: Int64, _ c: Int64) -> Int64 {
     }
     return Int64(bitPattern: u % 1_000_003)
 }
+
+/// Segundo sondeo, con otra forma: FNV-1a sobre los 8 bytes de `a &+ b`.
+/// Sirve como prueba diferencial independiente del primero (bucles, xor,
+/// multiplicación envolvente y desplazamientos en vez de csel/cneg).
+@_cdecl("ip2pwa_fold")
+public func ip2pwa_fold(_ a: Int64, _ b: Int64) -> Int64 {
+    var h: UInt64 = 0xcbf2_9ce4_8422_2325
+    var x = UInt64(bitPattern: a) &+ UInt64(bitPattern: b)
+    var i: Int64 = 0
+    while i < 8 {
+        h = (h ^ (x & 0xff)) &* 0x100_0000_01b3
+        x = x >> 8
+        i &+= 1
+    }
+    return Int64(bitPattern: h & 0x7fff_ffff_ffff_ffff)
+}
