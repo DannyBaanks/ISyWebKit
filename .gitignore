@@ -4,3 +4,7 @@ xtool/
 .build-home/
 .bsp/
 .swiftpm/
+
+# El IPA publicado vive versionado en IPA/: las descargas de Releases no son
+# accesibles desde el sandbox del agente de Arena. El resto de *.ipa sigue fuera.
+!IPA/*.ipa
