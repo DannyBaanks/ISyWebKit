@@ -54,16 +54,20 @@ public final class AudioSessionController {
         }
     }
 
-    /// La app pasa a segundo plano. Solo se recuerda si había audio sonando.
-    public func willResignActive(probe: PlaybackProbe) -> Bool {
+    /// La app deja de estar activa. Solo se recuerda si había audio sonando.
+    ///
+    /// Ojo: esto **no** significa segundo plano. Abrir el Centro de Control también lo
+    /// dispara; por eso aquí no se arma nada, solo se recuerda el estado.
+    public func backgroundWillStart(probe: PlaybackProbe) -> Bool {
         configureIfNeeded()
         let playing = probe.isPlaying
-        diagnostics.log(.app, "segundo plano · sonando=\(playing) · reproductor=\(probe.hasPlayer)")
+        diagnostics.log(.app, "app inactiva · sonando=\(playing) · reproductor=\(probe.hasPlayer)")
         return playing
     }
 
-    /// La app vuelve a primer plano. Devuelve `true` si hay que relanzar el audio.
-    public func didBecomeActive(wasPlaying: Bool) -> Bool {
+    /// La app vuelve a estar activa tras un segundo plano real. Devuelve `true` si hay que
+    /// relanzar el audio.
+    public func foregroundDidStart(wasPlaying: Bool) -> Bool {
         let should = shouldRelaunchOnForeground(policy: policy, wasPlayingWhenLeaving: wasPlaying)
         diagnostics.log(.app, "primer plano · relanzar=\(should)")
         return should

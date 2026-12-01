@@ -41,6 +41,10 @@ public struct BrowserConfiguration: Equatable, Sendable, Codable {
     /// (`ContentRules`). No afecta a ningún otro dominio. Activado por defecto; se puede
     /// desactivar desde Diagnóstico si YouTube muestra el aviso anti-bloqueadores.
     public var blockYouTubeAds: Bool
+    /// Centra la marca del canal (`.ytp-watermark`) en la banda negra sobre el vídeo
+    /// (`PageScript.channelMark`). El sitio la ancla abajo a la derecha y en el reproductor
+    /// de iOS queda fuera del vídeo. Solo afecta a music.youtube.com.
+    public var centersChannelMark: Bool
 
     public init(
         contentMode: SiteContentMode = .desktop,
@@ -50,7 +54,8 @@ public struct BrowserConfiguration: Equatable, Sendable, Codable {
         allowsAutoplay: Bool = true,
         navigationTimeoutSeconds: Int = 45,
         developerExtrasEnabled: Bool = false,
-        blockYouTubeAds: Bool = true
+        blockYouTubeAds: Bool = true,
+        centersChannelMark: Bool = true
     ) {
         self.contentMode = contentMode
         self.dataStoreIdentifier = dataStoreIdentifier
@@ -60,6 +65,7 @@ public struct BrowserConfiguration: Equatable, Sendable, Codable {
         self.navigationTimeoutSeconds = navigationTimeoutSeconds
         self.developerExtrasEnabled = developerExtrasEnabled
         self.blockYouTubeAds = blockYouTubeAds
+        self.centersChannelMark = centersChannelMark
     }
 
     /// User-Agent que se presenta al proveedor. Se declara como Safari iOS porque **es** un

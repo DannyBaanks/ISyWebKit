@@ -122,4 +122,71 @@ public enum PageScript {
       });
     })();
     """
+
+    /// Centra la marca de canal que YouTube dibuja **fuera** del vídeo.
+    ///
+    /// Síntoma en dispositivo (2026-11-29): en el reproductor, la marca del canal
+    /// (`.ytp-watermark`: "ROOZE", "NOXI", el avatar del autor…) queda anclada abajo a la
+    /// derecha y sobresale del vídeo, encima, al lado o debajo de él según la carátula.
+    /// Danny la quiere centrada en la banda negra que queda por encima del vídeo.
+    ///
+    /// La posición no se adivina: se mide el `<video>` real y se coloca la marca en el
+    /// centro de la franja negra inmediatamente superior (`bandTop = videoTop - 96`).
+    /// Si no hay banda (vídeo a sangre, p. ej. pantalla completa) no se toca nada: se deja
+    /// la posición del sitio.
+    ///
+    /// Se recoloca al girar, al redimensionar, al cambiar de pista (mutación del DOM) y al
+    /// navegar con el botón Atrás; no sondea con temporizador.
+    public static let channelMark: String = """
+    (function() {
+      if (window.__isyChannelMark) { return 'present'; }
+      var BAND = 96;   // px CSS de banda negra medidos desde el borde superior del vídeo
+      function put(el, prop, value) { try { el.style.setProperty(prop, value, 'important'); } catch (e) {} }
+      function place() {
+        try {
+          var video = document.querySelector('video');
+          if (!video) { return 'no-video'; }
+          var mark = document.querySelector('.ytp-watermark');
+          if (!mark) { return 'no-mark'; }
+          var r = video.getBoundingClientRect();
+          // Sin banda superior (pantalla completa o vídeo a sangre) se respeta el sitio.
+          if (r.height < 40 || r.top < 24) { return 'no-band'; }
+          var band = Math.min(BAND, r.top);
+          var cy = r.top - band / 2;
+          put(mark, 'position', 'fixed');
+          put(mark, 'left', '50%');
+          put(mark, 'top', cy.toFixed(1) + 'px');
+          put(mark, 'right', 'auto');
+          put(mark, 'bottom', 'auto');
+          put(mark, 'transform', 'translate(-50%, -50%)');
+          put(mark, 'pointer-events', 'none');
+          put(mark, 'z-index', '3');
+          return 'centered';
+        } catch (e) { return 'error'; }
+      }
+      window.__isyChannelMark = place;
+      var pending = null;
+      function schedule() {
+        if (pending) { return; }
+        pending = setTimeout(function() { pending = null; place(); }, 250);
+      }
+      window.addEventListener('resize', schedule);
+      window.addEventListener('orientationchange', schedule);
+      window.addEventListener('popstate', schedule);
+      window.addEventListener('hashchange', schedule);
+      function observe() {
+        var player = document.querySelector('ytmusic-player') || document.body;
+        if (!player) { return; }
+        try {
+          new MutationObserver(schedule).observe(player, { childList: true, subtree: true });
+        } catch (e) {}
+      }
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', function() { schedule(); observe(); });
+      } else {
+        schedule(); observe();
+      }
+      return 'installed';
+    })();
+    """
 }

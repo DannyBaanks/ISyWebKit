@@ -49,7 +49,14 @@ public struct WebContainer: UIViewRepresentable {
     public func makeUIView(context: Context) -> WKWebView {
         let webView = WKWebView(frame: .zero, configuration: context.coordinator.makeWebViewConfiguration())
         webView.customUserAgent = configuration.userAgent
-        webView.allowsBackForwardNavigationGestures = true
+        // Los gestos de atrás/adelante del sistema se quedan dentro del borde izquierdo y
+        // **competían** con los carruseles horizontales del sitio ("no paso a otra canción",
+        // visto en dispositivo 2026-11-29): al empezar el arrastre cerca del canto, WebKit
+        // se quedaba el gesto para navegar. La navegación sigue en la barra flotante.
+        webView.allowsBackForwardNavigationGestures = false
+        // Sin retardo de 150 ms al entregar el toque: el sitio (carruseles, botones del
+        // reproductor) responde al primer contacto y no al "soltar".
+        webView.scrollView.delaysContentTouches = false
         webView.allowsLinkPreview = false
         webView.isOpaque = false
         webView.backgroundColor = .black
@@ -190,6 +197,15 @@ public struct WebContainer: UIViewRepresentable {
                 forMainFrameOnly: true
             )
             config.userContentController.addUserScript(observerScript)
+            // Marca del canal: el sitio la dibuja fuera del vídeo; aquí se centra en la
+            // banda negra superior. Se inyecta al final del documento y se recoloca sola.
+            if configuration.centersChannelMark {
+                config.userContentController.addUserScript(WKUserScript(
+                    source: PageScript.channelMark,
+                    injectionTime: .atDocumentEnd,
+                    forMainFrameOnly: true
+                ))
+            }
             return config
         }
 
@@ -475,8 +491,13 @@ public struct WebContainer: UIViewRepresentable {
 
         // MARK: Ciclo de vida y audio en segundo plano
 
-        /// `true` si había audio sonando cuando la app se fue a segundo plano.
+        /// `true` si había audio sonando cuando la app dejó de estar activa.
         private var wasPlayingWhenLeaving = false
+        /// `true` solo si la app llegó a estar **de verdad** en segundo plano.
+        /// Sacar el Centro de Control también dispara `willResignActive`; eso no es
+        /// segundo plano, y tratarlo como tal era el bug de "pauso desde el panel y se
+        /// vuelve a poner play".
+        private var wentToBackground = false
         private var lifecycleObservers: [NSObjectProtocol] = []
 
         /// Observa el ciclo de vida para que la música no muera al minimizar.
@@ -488,6 +509,7 @@ public struct WebContainer: UIViewRepresentable {
             guard let audioSession, lifecycleObservers.isEmpty else { return }
             let center = NotificationCenter.default
 
+            // 1) Se recuerda si sonaba. Aquí la página todavía está viva y visible.
             let resign = center.addObserver(
                 forName: UIApplication.willResignActiveNotification,
                 object: nil,
@@ -496,14 +518,24 @@ public struct WebContainer: UIViewRepresentable {
                 guard let self else { return }
                 self.probePlayback { probe in
                     Task { @MainActor in
-                        self.wasPlayingWhenLeaving = audioSession.willResignActive(probe: probe)
-                        // Se arma SOLO si había audio: el guardián devuelve el play que YouTube
-                        // Music se quita a sí mismo al detectar que la página quedó oculta.
-                        self.setBackgroundGuard(armed: self.wasPlayingWhenLeaving)
+                        self.wasPlayingWhenLeaving = audioSession.backgroundWillStart(probe: probe)
                     }
                 }
             }
 
+            // 2) Segundo plano real: solo aquí se arma el guardián. Abrir el Centro de
+            //    Control no llega hasta aquí, así que ya no pelea con la pausa del usuario.
+            let background = center.addObserver(
+                forName: UIApplication.didEnterBackgroundNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                guard let self else { return }
+                self.wentToBackground = true
+                self.setBackgroundGuard(armed: self.wasPlayingWhenLeaving)
+            }
+
+            // 3) Vuelta: se relanza una sola vez y solo si hubo segundo plano y sonaba.
             let become = center.addObserver(
                 forName: UIApplication.didBecomeActiveNotification,
                 object: nil,
@@ -511,16 +543,27 @@ public struct WebContainer: UIViewRepresentable {
             ) { [weak self] _ in
                 guard let self else { return }
                 Task { @MainActor in
-                    let shouldResume = audioSession.didBecomeActive(wasPlaying: self.wasPlayingWhenLeaving)
-                    // En primer plano manda el usuario: se desarma el guardián para que pausar
-                    // funcione normal.
-                    self.setBackgroundGuard(armed: false)
-                    guard shouldResume else { return }
-                    self.resumePlayback()
+                    let cameBack = self.wentToBackground
+                    let wasPlaying = self.wasPlayingWhenLeaving
+                    self.wentToBackground = false
+                    self.wasPlayingWhenLeaving = false
+                    let shouldResume = cameBack
+                        && audioSession.foregroundDidStart(wasPlaying: wasPlaying)
+                    if shouldResume { self.resumePlayback() }
+                    self.disarmGuardSoon()
                 }
             }
 
-            lifecycleObservers = [resign, become]
+            lifecycleObservers = [resign, background, become]
+        }
+
+        /// Desarma el guardián al volver a primer plano, con un margen corto: el sitio se
+        /// pausa solo justo al hacerse visible y hay que cubrir ese hueco. Después queda
+        /// desarmado, así que pausar a mano funciona normal.
+        private func disarmGuardSoon() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                self?.setBackgroundGuard(armed: false)
+            }
         }
 
         /// Pregunta a la página si hay audio sonando. Si el script falla, se asume que no:
